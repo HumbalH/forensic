@@ -1,0 +1,23 @@
+# Optional local Postgres, for working without a Supabase project.
+# The password only protects a database bound to this machine.
+services:
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: local_dev_only
+      POSTGRES_DB: forensicvault
+    ports:
+      - "127.0.0.1:5433:5432"
+    healthcheck:
+      # -h forces TCP, which only opens once the init scripts have finished.
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U postgres -d forensicvault"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+    volumes:
+      - fv_pgdata:/var/lib/postgresql/data
+      - ./db/schema.sql:/docker-entrypoint-initdb.d/01_schema.sql:ro
+
+volumes:
+  fv_pgdata:
