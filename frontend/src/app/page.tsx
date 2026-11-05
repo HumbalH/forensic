@@ -1,68 +1,125 @@
-import Image from "next/image";
+"use client";
 
-export default function Home() {
+import { useEffect, useState } from "react";
+
+import { AuditPanel } from "@/components/audit-panel";
+import {
+  ApiRequestError,
+  getSession,
+  logout,
+  navigateAcrossAuthBoundary,
+  type SessionInfo,
+} from "@/lib/api";
+
+const ROLE_LABELS: Record<string, string> = {
+  admin: "Administrator",
+  analyst: "Operator / Analyst",
+  viewer: "Restricted viewer",
+};
+
+export default function DashboardPage() {
+  const [session, setSession] = useState<SessionInfo | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    getSession()
+      .then((info) => {
+        if (!cancelled) setSession(info);
+      })
+      .catch((caught: unknown) => {
+        if (cancelled) return;
+        if (caught instanceof ApiRequestError && caught.code === "AUTH_REQUIRED") {
+          navigateAcrossAuthBoundary("/login");
+        } else {
+          setError(caught instanceof Error ? caught.message : "Something went wrong.");
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  async function handleSignOut() {
+    if (!session) return;
+    try {
+      await logout(session.csrf_token);
+      navigateAcrossAuthBoundary("/login");
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Could not sign out.");
+    }
+  }
+
+  if (error) {
+    return (
+      <main className="flex flex-1 items-center justify-center px-4">
+        <p role="alert" className="text-sm text-red-700 dark:text-red-400">
+          {error}
+        </p>
+      </main>
+    );
+  }
+
+  if (!session) {
+    return (
+      <main className="flex flex-1 items-center justify-center px-4">
+        <p role="status" className="text-sm text-zinc-600 dark:text-zinc-400">
+          Loading…
+        </p>
+      </main>
+    );
+  }
+
+  const { user } = session;
+  const canReadAudit = user.permissions.includes("audit:read");
+
   return (
-    <div className="flex flex-col flex-1 items-center justify-center bg-zinc-50 font-sans dark:bg-black">
-      <main className="flex flex-1 w-full max-w-3xl flex-col items-center justify-between py-32 px-16 bg-white dark:bg-black sm:items-start">
-        <Image
-          className="dark:invert h-5 w-[100px]"
-          src="/next.svg"
-          alt="Next.js logo"
-          width={100}
-          height={20}
-          priority
-        />
-        <div className="flex flex-col items-center gap-6 text-center sm:items-start sm:text-left">
-          <h1 className="max-w-xs text-3xl font-semibold leading-10 tracking-tight text-black dark:text-zinc-50">
-            To get started, edit the{" "}
-            <code className="rounded bg-black/[.06] px-1.5 py-0.5 font-mono text-[0.9em] dark:bg-white/[.08]">
-              page.tsx
-            </code>{" "}
-            file.
+    <div className="flex flex-1 flex-col">
+      <header className="border-b border-zinc-200 dark:border-zinc-800">
+        <div className="mx-auto flex w-full max-w-5xl items-center justify-between gap-4 px-4 py-3">
+          <span className="font-semibold tracking-tight">ForensicVault</span>
+          <div className="flex items-center gap-4 text-sm">
+            <span className="text-zinc-600 dark:text-zinc-400">
+              {user.username} · {ROLE_LABELS[user.role] ?? user.role}
+            </span>
+            <button
+              type="button"
+              onClick={handleSignOut}
+              className="rounded-md border border-zinc-300 px-3 py-1.5 font-medium hover:bg-zinc-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-zinc-900 dark:border-zinc-700 dark:hover:bg-zinc-800 dark:focus-visible:outline-zinc-100"
+            >
+              Sign out
+            </button>
+          </div>
+        </div>
+      </header>
+
+      <main className="mx-auto w-full max-w-5xl flex-1 space-y-8 px-4 py-8">
+        <section aria-labelledby="access-heading">
+          <h1 id="access-heading" className="text-lg font-semibold tracking-tight">
+            Your access
           </h1>
-          <p className="max-w-md text-lg leading-8 text-zinc-600 dark:text-zinc-400">
-            Looking for a starting point or more instructions? Head over to{" "}
-            <a
-              href="https://vercel.com/templates?framework=next.js&utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              className="font-medium text-zinc-950 dark:text-zinc-50"
-            >
-              Templates
-            </a>{" "}
-            or the{" "}
-            <a
-              href="https://nextjs.org/learn?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              className="font-medium text-zinc-950 dark:text-zinc-50"
-            >
-              Learning
-            </a>{" "}
-            center.
+          <p className="mt-1 text-sm text-zinc-600 dark:text-zinc-400">
+            Case permissions apply only on cases you belong to. The server checks every request.
           </p>
-        </div>
-        <div className="flex flex-col gap-4 text-base font-medium sm:flex-row">
-          <a
-            className="flex h-12 w-full items-center justify-center gap-2 rounded-full bg-foreground px-5 text-background transition-colors hover:bg-[#383838] dark:hover:bg-[#ccc] md:w-[158px]"
-            href="https://vercel.com/new?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            <Image
-              className="dark:invert h-[14px] w-4"
-              src="/vercel.svg"
-              alt="Vercel logomark"
-              width={16}
-              height={14}
-            />
-            Deploy Now
-          </a>
-          <a
-            className="flex h-12 w-full items-center justify-center rounded-full border border-solid border-black/[.08] px-5 transition-colors hover:border-transparent hover:bg-black/[.04] dark:border-white/[.145] dark:hover:bg-[#1a1a1a] md:w-[158px]"
-            href="https://nextjs.org/docs?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            Documentation
-          </a>
-        </div>
+          <ul className="mt-3 flex flex-wrap gap-2">
+            {user.permissions.map((permission) => (
+              <li
+                key={permission}
+                className="rounded-md bg-zinc-100 px-2 py-1 font-mono text-xs dark:bg-zinc-800"
+              >
+                {permission}
+              </li>
+            ))}
+          </ul>
+        </section>
+
+        {canReadAudit ? (
+          <AuditPanel />
+        ) : (
+          <p className="text-sm text-zinc-600 dark:text-zinc-400">
+            Cases and evidence aren&apos;t available in the portal yet.
+          </p>
+        )}
       </main>
     </div>
   );
