@@ -27,6 +27,100 @@ export type ChainVerification = {
   entries_checked: number;
 };
 
+export type CaseItem = {
+  id: string;
+  case_number: string;
+  title: string;
+  status: string;
+  created_by: string;
+  created_at: string;
+};
+
+export type CaseMember = {
+  case_id: string;
+  user_id: string;
+  username: string;
+  role: string;
+};
+
+export type CaseDetail = CaseItem & {
+  members: CaseMember[];
+};
+
+export type EvidenceItem = {
+  id: string;
+  case_id: string;
+  original_filename: string;
+  media_type: string;
+  declared_size_bytes: number;
+  chunk_size_bytes: number;
+  total_chunks: number;
+  status: "uploading" | "sealed" | "rejected";
+  sha256: string | null;
+  current_custodian_id: string;
+  uploaded_by: string;
+  created_at: string;
+  sealed_at: string | null;
+  rejection_rule?: string | null;
+  rejection_reason?: string | null;
+};
+
+export type CustodyEvent = {
+  id: string;
+  evidence_id: string;
+  sequence_no: number;
+  event_type: "intake" | "transfer" | "checkout" | "return" | "release";
+  from_user_id: string | null;
+  to_user_id: string;
+  reason: string;
+  evidence_sha256: string;
+  previous_hash: string | null;
+  event_hash: string;
+  recorded_by: string;
+  occurred_at: string;
+};
+
+export type CustodyLog = {
+  chain_intact: boolean;
+  chain_rule: string;
+  events: CustodyEvent[];
+};
+
+export type SealedNote = {
+  id: string;
+  evidence_id: string;
+  sequence_no: number;
+  author_id: string;
+  author_username: string;
+  content: string;
+  note_sha256: string;
+  previous_hash: string | null;
+  seal_hash: string;
+  created_at: string;
+};
+
+export type SealedNotesLog = {
+  chain_intact: boolean;
+  chain_rule: string;
+  notes: SealedNote[];
+};
+
+export type EvidenceVerification = {
+  ok: boolean;
+  rule: string;
+  reason: string;
+  recorded_sha256: string;
+  calculated_sha256: string;
+  manifest_ok: boolean;
+};
+
+export type UserItem = {
+  id: string;
+  username: string;
+  role: string;
+  is_active: boolean;
+};
+
 export class ApiRequestError extends Error {
   constructor(
     readonly code: string,
@@ -44,18 +138,35 @@ const UNREACHABLE = "The server can't be reached right now. Try again shortly.";
 
 async function request<T>(
   path: string,
-  options: { method?: string; body?: unknown; csrfToken?: string } = {},
+  options: {
+    method?: string;
+    body?: unknown;
+    rawBody?: BodyInit;
+    contentType?: string;
+    csrfToken?: string;
+  } = {},
 ): Promise<T> {
   const headers: Record<string, string> = {};
-  if (options.body !== undefined) headers["Content-Type"] = "application/json";
+  if (options.contentType) {
+    headers["Content-Type"] = options.contentType;
+  } else if (options.body !== undefined) {
+    headers["Content-Type"] = "application/json";
+  }
   if (options.csrfToken) headers["X-CSRF-Token"] = options.csrfToken;
+
+  let requestBody: BodyInit | undefined = undefined;
+  if (options.rawBody !== undefined) {
+    requestBody = options.rawBody;
+  } else if (options.body !== undefined) {
+    requestBody = JSON.stringify(options.body);
+  }
 
   let response: Response;
   try {
     response = await fetch(`/api/v1${path}`, {
       method: options.method ?? "GET",
       headers,
-      body: options.body === undefined ? undefined : JSON.stringify(options.body),
+      body: requestBody,
       cache: "no-store",
     });
   } catch {
@@ -64,7 +175,6 @@ async function request<T>(
 
   if (response.status === 204) return undefined as T;
 
-  // The proxy answers with non-JSON when the API itself is down.
   const data = await response.json().catch(() => null);
   if (response.ok && data !== null) return data as T;
 
@@ -81,6 +191,7 @@ async function request<T>(
   );
 }
 
+// Auth
 export function login(username: string, password: string): Promise<SessionInfo> {
   return request("/auth/login", { method: "POST", body: { username, password } });
 }
@@ -93,6 +204,159 @@ export function logout(csrfToken: string): Promise<void> {
   return request("/auth/logout", { method: "POST", csrfToken });
 }
 
+// Cases
+export function listCases(): Promise<CaseItem[]> {
+  return request("/cases");
+}
+
+export function getCase(caseId: string): Promise<CaseDetail> {
+  return request(`/cases/${caseId}`);
+}
+
+export function createCase(
+  caseNumber: string,
+  title: string,
+  csrfToken: string,
+): Promise<CaseItem> {
+  return request("/cases", {
+    method: "POST",
+    body: { case_number: caseNumber, title },
+    csrfToken,
+  });
+}
+
+export function addCaseMember(
+  caseId: string,
+  userId: string,
+  role: "analyst" | "viewer",
+  csrfToken: string,
+): Promise<CaseMember> {
+  return request(`/cases/${caseId}/members`, {
+    method: "POST",
+    body: { user_id: userId, role },
+    csrfToken,
+  });
+}
+
+// Evidence
+export function listEvidence(caseId: string): Promise<EvidenceItem[]> {
+  return request(`/cases/${caseId}/evidence`);
+}
+
+export function startEvidenceUpload(
+  caseId: string,
+  params: {
+    original_filename: string;
+    media_type: string;
+    declared_size_bytes: number;
+    chunk_size_bytes: number;
+    total_chunks: number;
+  },
+  csrfToken: string,
+): Promise<EvidenceItem> {
+  return request(`/cases/${caseId}/evidence`, {
+    method: "POST",
+    body: params,
+    csrfToken,
+  });
+}
+
+export function uploadEvidenceChunk(
+  caseId: string,
+  evidenceId: string,
+  chunkIndex: number,
+  chunkBytes: ArrayBuffer,
+  csrfToken: string,
+): Promise<{ chunk_index: number; size_bytes: number; sha256: string }> {
+  return request(`/cases/${caseId}/evidence/${evidenceId}/chunks/${chunkIndex}`, {
+    method: "PUT",
+    rawBody: chunkBytes,
+    contentType: "application/octet-stream",
+    csrfToken,
+  });
+}
+
+export function finalizeEvidenceUpload(
+  caseId: string,
+  evidenceId: string,
+  csrfToken: string,
+): Promise<{
+  evidence_id: string;
+  status: string;
+  file_sha256: string;
+  manifest_sha256: string;
+}> {
+  return request(`/cases/${caseId}/evidence/${evidenceId}/finalize`, {
+    method: "POST",
+    csrfToken,
+  });
+}
+
+export function verifyEvidenceIntegrity(
+  caseId: string,
+  evidenceId: string,
+  csrfToken: string,
+): Promise<EvidenceVerification> {
+  return request(`/cases/${caseId}/evidence/${evidenceId}/verify`, {
+    method: "POST",
+    csrfToken,
+  });
+}
+
+// Custody
+export function listCustodyEvents(caseId: string, evidenceId: string): Promise<CustodyLog> {
+  return request(`/cases/${caseId}/evidence/${evidenceId}/custody`);
+}
+
+export function transferCustody(
+  caseId: string,
+  evidenceId: string,
+  toUserId: string,
+  reason: string,
+  csrfToken: string,
+): Promise<CustodyEvent> {
+  return request(`/cases/${caseId}/evidence/${evidenceId}/custody`, {
+    method: "POST",
+    body: { to_user_id: toUserId, reason },
+    csrfToken,
+  });
+}
+
+// Sealed Notes
+export function listSealedNotes(caseId: string, evidenceId: string): Promise<SealedNotesLog> {
+  return request(`/cases/${caseId}/evidence/${evidenceId}/notes`);
+}
+
+export function sealNote(
+  caseId: string,
+  evidenceId: string,
+  content: string,
+  csrfToken: string,
+): Promise<SealedNote> {
+  return request(`/cases/${caseId}/evidence/${evidenceId}/notes`, {
+    method: "POST",
+    body: { content },
+    csrfToken,
+  });
+}
+
+// Users
+export function listUsers(): Promise<UserItem[]> {
+  return request("/admin/users");
+}
+
+export function createUser(
+  params: { username: string; password: string; role: string },
+  csrfToken: string,
+): Promise<UserItem> {
+  return request("/admin/users", {
+    method: "POST",
+    body: params,
+    csrfToken,
+  });
+}
+
+// Audit
 export function listAuditEvents(params: {
   limit: number;
   beforeSequence?: number;
@@ -108,9 +372,6 @@ export function verifyAuditChain(): Promise<ChainVerification> {
   return request("/audit/verify");
 }
 
-// Next keeps pages alive in hidden <Activity> trees across client-side navigation,
-// including their React state. When the signed-in user changes, a full page load is
-// the only way to be sure nothing from the previous user stays in browser memory.
 export function navigateAcrossAuthBoundary(path: "/" | "/login"): void {
   window.location.replace(path);
 }
