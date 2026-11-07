@@ -176,6 +176,33 @@ create table custody_events (
 );
 
 -- ---------------------------------------------------------------------------
+-- Sealed notes (FR-5)
+-- ---------------------------------------------------------------------------
+
+create table sealed_notes (
+    id               uuid primary key default gen_random_uuid(),
+    evidence_id      uuid not null references evidence (id) on delete restrict,
+    sequence_no      integer not null,
+    author_id        uuid not null references users (id) on delete restrict,
+    content          text not null,
+    note_sha256      char(64) not null,
+    previous_hash    char(64),
+    seal_hash        char(64) not null,
+    created_at       timestamptz not null default now(),
+    unique (evidence_id, sequence_no),
+    constraint sealed_notes_sequence_positive check (sequence_no >= 1),
+    constraint sealed_notes_content_length check (char_length(content) between 1 and 10000),
+    constraint sealed_notes_hash_hex check (note_sha256 ~ '^[0-9a-f]{64}$'),
+    constraint sealed_notes_previous_hex check (previous_hash is null or previous_hash ~ '^[0-9a-f]{64}$'),
+    constraint sealed_notes_seal_hex check (seal_hash ~ '^[0-9a-f]{64}$'),
+    constraint sealed_notes_first_link check (
+        (sequence_no = 1 and previous_hash is null)
+        or (sequence_no > 1 and previous_hash is not null)
+    )
+);
+create index sealed_notes_evidence_idx on sealed_notes (evidence_id);
+
+-- ---------------------------------------------------------------------------
 -- Append-only audit log (FR-6)
 -- ---------------------------------------------------------------------------
 
@@ -240,6 +267,11 @@ create trigger evidence_chunks_no_change before update or delete on evidence_chu
 create trigger evidence_chunks_no_truncate before truncate on evidence_chunks
     for each statement execute function reject_mutation();
 
+create trigger sealed_notes_no_change before update or delete on sealed_notes
+    for each row execute function reject_mutation();
+create trigger sealed_notes_no_truncate before truncate on sealed_notes
+    for each statement execute function reject_mutation();
+
 -- Once sealed, the only thing that may change on an evidence row is who holds it.
 create function protect_sealed_evidence() returns trigger
 language plpgsql as $$
@@ -289,6 +321,7 @@ alter table evidence           enable row level security;
 alter table evidence_chunks    enable row level security;
 alter table evidence_manifests enable row level security;
 alter table custody_events     enable row level security;
+alter table sealed_notes       enable row level security;
 alter table audit_log          enable row level security;
 
 revoke all on schema forensicvault from public;
@@ -321,7 +354,7 @@ grant usage on schema forensicvault to forensicvault_app;
 grant select, insert, update on users, sessions, cases, case_members, evidence
     to forensicvault_app;
 grant delete on case_members to forensicvault_app;
-grant select, insert on evidence_chunks, evidence_manifests, custody_events, audit_log
+grant select, insert on evidence_chunks, evidence_manifests, custody_events, sealed_notes, audit_log
     to forensicvault_app;
 
 -- RLS applies to this role, so it needs an explicit policy per table. The API
@@ -334,6 +367,7 @@ create policy app_all on evidence           to forensicvault_app using (true) wi
 create policy app_all on evidence_chunks    to forensicvault_app using (true) with check (true);
 create policy app_all on evidence_manifests to forensicvault_app using (true) with check (true);
 create policy app_all on custody_events     to forensicvault_app using (true) with check (true);
+create policy app_all on sealed_notes       to forensicvault_app using (true) with check (true);
 create policy app_all on audit_log          to forensicvault_app using (true) with check (true);
 
 commit;

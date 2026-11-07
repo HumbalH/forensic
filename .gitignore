@@ -13,6 +13,7 @@ htmlcov/
 
 # evidence files never go in git
 backend/storage/
+backend/evidence_storage/
 
 # node
 node_modules/
