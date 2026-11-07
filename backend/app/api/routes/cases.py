@@ -1,0 +1,175 @@
+"""Case management routes (FR-1)."""
+
+from datetime import datetime
+from typing import Annotated
+from uuid import UUID
+
+from fastapi import APIRouter, Depends, Query, Request
+from pydantic import BaseModel, ConfigDict, StringConstraints
+
+from app.api.deps import (
+    Principal,
+    PrincipalDep,
+    RepositoryDep,
+    require_case_permission,
+    require_permission,
+)
+from app.core.errors import ApiError, ErrorCode
+from app.repositories.base import CaseMemberRecord, CaseRecord, DuplicateRecord
+from app.services import audit
+from security_engine.policy import Permission as P
+
+router = APIRouter(tags=["cases"])
+
+
+class CaseCreateRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    case_number: Annotated[str, StringConstraints(strip_whitespace=True, pattern=r"^[A-Za-z0-9-]{1,40}$")]
+    title: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]
+
+
+class CaseOut(BaseModel):
+    id: UUID
+    case_number: str
+    title: str
+    status: str
+    created_by: UUID
+    created_at: datetime
+
+
+class CaseMemberOut(BaseModel):
+    case_id: UUID
+    user_id: UUID
+    username: str
+    role: str
+
+
+class CaseDetailOut(CaseOut):
+    members: list[CaseMemberOut]
+
+
+class CaseMemberAddRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    user_id: UUID
+    role: Annotated[str, StringConstraints(pattern=r"^(analyst|viewer)$")]
+
+
+@router.post("/cases", status_code=201)
+def create_case(
+    body: CaseCreateRequest,
+    request: Request,
+    principal: Annotated[Principal, Depends(require_permission(P.CASE_CREATE))],
+    repository: RepositoryDep,
+) -> CaseOut:
+    try:
+        case = repository.create_case(body.case_number, body.title, principal.user_id)
+        # If creator is analyst, automatically grant analyst membership on this case
+        if principal.role == "analyst":
+            repository.add_case_member(case.id, principal.user_id, "analyst", principal.user_id)
+
+        audit.record(
+            repository,
+            request,
+            action="case.create",
+            outcome="success",
+            actor_user_id=principal.user_id,
+            actor_role=principal.role,
+            target_type="case",
+            target_id=str(case.id),
+            details={"case_number": case.case_number, "title": case.title},
+        )
+        return CaseOut(
+            id=case.id,
+            case_number=case.case_number,
+            title=case.title,
+            status=case.status,
+            created_by=case.created_by,
+            created_at=case.created_at,
+        )
+    except DuplicateRecord:
+        raise ApiError(400, ErrorCode.BAD_REQUEST, f"Case number '{body.case_number}' already exists.")
+
+
+@router.get("/cases")
+def list_cases(
+    principal: PrincipalDep,
+    repository: RepositoryDep,
+) -> list[CaseOut]:
+    cases = repository.list_cases_for_user(principal.user_id, principal.role)
+    return [
+        CaseOut(
+            id=c.id,
+            case_number=c.case_number,
+            title=c.title,
+            status=c.status,
+            created_by=c.created_by,
+            created_at=c.created_at,
+        )
+        for c in cases
+    ]
+
+
+@router.get("/cases/{case_id}")
+def get_case(
+    case_id: UUID,
+    request: Request,
+    principal: Annotated[Principal, Depends(require_case_permission(P.CASE_READ))],
+    repository: RepositoryDep,
+) -> CaseDetailOut:
+    case = repository.get_case(case_id)
+    if not case:
+        raise ApiError(404, ErrorCode.NOT_FOUND, "Case not found.")
+
+    members = repository.list_case_members(case_id)
+    return CaseDetailOut(
+        id=case.id,
+        case_number=case.case_number,
+        title=case.title,
+        status=case.status,
+        created_by=case.created_by,
+        created_at=case.created_at,
+        members=[
+            CaseMemberOut(
+                case_id=m.case_id,
+                user_id=m.user_id,
+                username=m.username,
+                role=m.role,
+            )
+            for m in members
+        ],
+    )
+
+
+@router.post("/cases/{case_id}/members", status_code=201)
+def add_case_member(
+    case_id: UUID,
+    body: CaseMemberAddRequest,
+    request: Request,
+    principal: Annotated[Principal, Depends(require_case_permission(P.CASE_CREATE))],
+    repository: RepositoryDep,
+) -> CaseMemberOut:
+    target_user = repository.get_user_by_id(body.user_id)
+    if not target_user:
+        raise ApiError(404, ErrorCode.NOT_FOUND, "User not found.")
+
+    repository.add_case_member(case_id, body.user_id, body.role, principal.user_id)
+    audit.record(
+        repository,
+        request,
+        action="case.member_add",
+        outcome="success",
+        actor_user_id=principal.user_id,
+        actor_role=principal.role,
+        target_type="case",
+        target_id=str(case_id),
+        details={"member_user_id": str(body.user_id), "role": body.role},
+    )
+    return CaseMemberOut(
+        case_id=case_id,
+        user_id=target_user.id,
+        username=target_user.username,
+        role=body.role,
+    )
+
