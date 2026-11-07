@@ -1,0 +1,4 @@
+2026-11-08 00:15:22 [ALERT] Unauthorized SSH login from 192.168.1.105 (user: root)
+2026-11-08 00:16:04 [INFO] Memory dump initiated by incident response team
+2026-11-08 00:17:30 [WARN] Outbound connection established to external IP 203.0.113.55:443
+2026-11-08 00:18:12 [INFO] Forensic image secured and hashes recorded.
