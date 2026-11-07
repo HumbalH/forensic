@@ -36,6 +36,32 @@ def repository() -> InMemoryRepository:
     repo.disable_user(disabled.id)
     repo.case_roles[(CASE_ID, analyst.id)] = "analyst"
     repo.case_roles[(CASE_ID, viewer.id)] = "viewer"
+    from datetime import UTC, datetime
+    from app.repositories.base import CaseRecord, EvidenceRecord
+    repo.cases[CASE_ID] = CaseRecord(
+        id=CASE_ID,
+        case_number="CASE-001",
+        title="Test Case",
+        status="open",
+        created_by=analyst.id,
+        created_at=datetime.now(UTC),
+    )
+    repo.evidence[UUID("00000000-0000-0000-0000-000000000000")] = EvidenceRecord(
+        id=UUID("00000000-0000-0000-0000-000000000000"),
+        case_id=CASE_ID,
+        original_filename="evidence.pcap",
+        media_type="application/vnd.tcpdump.pcap",
+        declared_size_bytes=1000,
+        chunk_size_bytes=1000,
+        total_chunks=1,
+        status="sealed",
+        sha256="0" * 64,
+        storage_key="test_storage",
+        current_custodian_id=analyst.id,
+        uploaded_by=analyst.id,
+        created_at=datetime.now(UTC),
+        sealed_at=datetime.now(UTC),
+    )
     return repo
 
 

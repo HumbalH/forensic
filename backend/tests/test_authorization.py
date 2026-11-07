@@ -67,30 +67,30 @@ def test_every_state_changing_route_needs_csrf(app, login):
         ("admin1", "GET", "/api/v1/audit/verify", 200),
         ("analyst1", "GET", "/api/v1/audit/verify", 403),
         # User management: admin only.
-        ("admin1", "POST", "/api/v1/admin/users", 501),
+        ("admin1", "POST", "/api/v1/admin/users", 422),
         ("analyst1", "POST", "/api/v1/admin/users", 403),
         ("viewer1", "POST", "/api/v1/admin/users", 403),
         # Case creation: never a viewer.
-        ("analyst1", "POST", "/api/v1/cases", 501),
+        ("analyst1", "POST", "/api/v1/cases", 422),
         ("viewer1", "POST", "/api/v1/cases", 403),
         # Reading: any member, plus admins.
-        ("viewer1", "GET", CASE, 501),
-        ("analyst1", "GET", CASE, 501),
-        ("admin1", "GET", CASE, 501),
+        ("viewer1", "GET", CASE, 200),
+        ("analyst1", "GET", CASE, 200),
+        ("admin1", "GET", CASE, 200),
         # Handling evidence: analysts only, not viewers or admins.
-        ("analyst1", "POST", f"{CASE}/evidence", 501),
+        ("analyst1", "POST", f"{CASE}/evidence", 422),
         ("viewer1", "POST", f"{CASE}/evidence", 403),
         ("admin1", "POST", f"{CASE}/evidence", 403),
-        ("analyst1", "POST", f"{EVIDENCE}/custody", 501),
+        ("analyst1", "POST", f"{EVIDENCE}/custody", 422),
         ("viewer1", "POST", f"{EVIDENCE}/custody", 403),
         ("admin1", "POST", f"{EVIDENCE}/custody", 403),
         # Sealed notes: analysts only, not even admins.
-        ("analyst1", "GET", f"{EVIDENCE}/notes", 501),
+        ("analyst1", "GET", f"{EVIDENCE}/notes", 200),
         ("viewer1", "GET", f"{EVIDENCE}/notes", 403),
         ("admin1", "GET", f"{EVIDENCE}/notes", 403),
         # Reports: never a viewer.
-        ("analyst1", "GET", f"{CASE}/report", 501),
-        ("admin1", "GET", f"{CASE}/report", 501),
+        ("analyst1", "GET", f"{CASE}/report", 200),
+        ("admin1", "GET", f"{CASE}/report", 200),
         ("viewer1", "GET", f"{CASE}/report", 403),
     ],
 )

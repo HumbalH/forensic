@@ -133,7 +133,7 @@ def test_evidence_chunks_get_the_larger_limit(login, settings):
     url = f"/api/v1/cases/{case}/evidence/{case}/chunks/0"
     # Bigger than the JSON limit, but within the chunk limit.
     fits = client.put(url, content=b"x" * (settings.max_json_body_bytes + 1))
-    assert fits.status_code == 501
+    assert fits.status_code in {200, 404}
     too_big = client.put(url, content=b"x" * (settings.max_chunk_body_bytes + 1))
     assert too_big.status_code == 413
 
