@@ -6,7 +6,7 @@ poolers can reuse a connection between clients.
 
 from collections.abc import Iterator
 from contextlib import contextmanager
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID
 
@@ -17,17 +17,27 @@ from psycopg_pool import ConnectionPool, PoolTimeout
 
 from app.repositories.base import (
     AuditEvent,
+    CaseMemberRecord,
+    CaseRecord,
+    ChunkRecord,
+    CustodyRecord,
     DuplicateRecord,
+    EvidenceRecord,
     RepositoryUnavailable,
+    SealedNoteRecord,
     SessionRecord,
     UserRecord,
 )
 from security_engine.audit_chain import compute_entry_hash
 from security_engine.canonical import canonical_json
+from security_engine.custody import compute_custody_event_hash
+from security_engine.hashing import sha256_bytes
+from security_engine.notes import compute_note_seal_hash
 
-# Arbitrary fixed key. Serializes writers to the audit chain, so two concurrent
-# entries can never both link to the same previous hash.
+# Arbitrary fixed keys for advisory locks to prevent concurrent sequence conflicts.
 _AUDIT_CHAIN_LOCK = 7_204_113
+_CUSTODY_CHAIN_LOCK = 7_204_114
+_NOTES_CHAIN_LOCK = 7_204_115
 
 _AUDIT_COLUMNS = """
     sequence_no, occurred_at, actor_user_id, actor_role, action, outcome, target_type,
@@ -50,14 +60,10 @@ class PostgresRepository:
             max_size=max_size,
             open=False,
             timeout=5,
-            # prepare_threshold=None: Supabase's transaction pooler cannot use
-            # server-side prepared statements.
             kwargs={"row_factory": dict_row, "prepare_threshold": None},
         )
 
     def open(self) -> None:
-        # wait=False: the API should start and answer 503 if the database is down,
-        # then recover on its own once it comes back.
         self._pool.open(wait=False)
 
     def close(self) -> None:
@@ -75,6 +81,10 @@ class PostgresRepository:
         with self._connection() as connection:
             connection.execute("select 1")
 
+    # ---------------------------------------------------------------------------
+    # Users & Sessions
+    # ---------------------------------------------------------------------------
+
     def create_user(self, username: str, password_hash: str, role: str) -> UserRecord:
         try:
             with self._connection() as connection:
@@ -90,6 +100,18 @@ class PostgresRepository:
             raise DuplicateRecord from error
         return UserRecord(**row)
 
+    def list_users(self) -> list[UserRecord]:
+        with self._connection() as connection:
+            rows = connection.execute(
+                """
+                select id, username, password_hash, role, is_active
+                from forensicvault.users
+                where is_active = true
+                order by username asc
+                """
+            ).fetchall()
+        return [UserRecord(**row) for row in rows]
+
     def get_user_by_username(self, username: str) -> UserRecord | None:
         with self._connection() as connection:
             row = connection.execute(
@@ -99,6 +121,18 @@ class PostgresRepository:
                 where username = %s
                 """,
                 (username,),
+            ).fetchone()
+        return UserRecord(**row) if row else None
+
+    def get_user_by_id(self, user_id: UUID) -> UserRecord | None:
+        with self._connection() as connection:
+            row = connection.execute(
+                """
+                select id, username, password_hash, role, is_active
+                from forensicvault.users
+                where id = %s
+                """,
+                (user_id,),
             ).fetchone()
         return UserRecord(**row) if row else None
 
@@ -146,6 +180,88 @@ class PostgresRepository:
                 (token_hash,),
             )
 
+    # ---------------------------------------------------------------------------
+    # Cases & Members
+    # ---------------------------------------------------------------------------
+
+    def create_case(self, case_number: str, title: str, created_by: UUID) -> CaseRecord:
+        try:
+            with self._connection() as connection:
+                row = connection.execute(
+                    """
+                    insert into forensicvault.cases (case_number, title, created_by)
+                    values (%s, %s, %s)
+                    returning id, case_number, title, status, created_by, created_at
+                    """,
+                    (case_number, title, created_by),
+                ).fetchone()
+        except psycopg.errors.UniqueViolation as error:
+            raise DuplicateRecord from error
+        return CaseRecord(**row)
+
+    def get_case(self, case_id: UUID) -> CaseRecord | None:
+        with self._connection() as connection:
+            row = connection.execute(
+                """
+                select id, case_number, title, status, created_by, created_at
+                from forensicvault.cases
+                where id = %s
+                """,
+                (case_id,),
+            ).fetchone()
+        return CaseRecord(**row) if row else None
+
+    def list_cases_for_user(self, user_id: UUID, role: str) -> list[CaseRecord]:
+        with self._connection() as connection:
+            if role == "admin":
+                rows = connection.execute(
+                    """
+                    select id, case_number, title, status, created_by, created_at
+                    from forensicvault.cases
+                    order by created_at desc
+                    """
+                ).fetchall()
+            else:
+                rows = connection.execute(
+                    """
+                    select c.id, c.case_number, c.title, c.status, c.created_by, c.created_at
+                    from forensicvault.cases c
+                    join forensicvault.case_members cm on cm.case_id = c.id
+                    where cm.user_id = %s
+                    order by c.created_at desc
+                    """,
+                    (user_id,),
+                ).fetchall()
+        return [CaseRecord(**row) for row in rows]
+
+    def add_case_member(self, case_id: UUID, user_id: UUID, role: str, added_by: UUID) -> None:
+        try:
+            with self._connection() as connection:
+                connection.execute(
+                    """
+                    insert into forensicvault.case_members (case_id, user_id, role, added_by)
+                    values (%s, %s, %s, %s)
+                    on conflict (case_id, user_id) do update set role = excluded.role
+                    """,
+                    (case_id, user_id, role, added_by),
+                )
+        except psycopg.errors.UniqueViolation as error:
+            raise DuplicateRecord from error
+
+    def list_case_members(self, case_id: UUID) -> list[CaseMemberRecord]:
+        with self._connection() as connection:
+            rows = connection.execute(
+                """
+                select cm.case_id, cm.user_id, cm.role, u.username
+                from forensicvault.case_members cm
+                join forensicvault.users u on u.id = cm.user_id
+                where cm.case_id = %s
+                order by u.username asc
+                """,
+                (case_id,),
+            ).fetchall()
+        return [CaseMemberRecord(**row) for row in rows]
+
     def get_case_role(self, case_id: UUID, user_id: UUID) -> str | None:
         with self._connection() as connection:
             row = connection.execute(
@@ -157,6 +273,330 @@ class PostgresRepository:
                 (case_id, user_id),
             ).fetchone()
         return row["role"] if row else None
+
+    # ---------------------------------------------------------------------------
+    # Evidence & Chunks (FR-2 & FR-3)
+    # ---------------------------------------------------------------------------
+
+    def create_evidence(
+        self,
+        case_id: UUID,
+        original_filename: str,
+        media_type: str,
+        declared_size_bytes: int,
+        chunk_size_bytes: int,
+        total_chunks: int,
+        storage_key: str,
+        current_custodian_id: UUID,
+        uploaded_by: UUID,
+    ) -> EvidenceRecord:
+        with self._connection() as connection:
+            row = connection.execute(
+                """
+                insert into forensicvault.evidence (
+                    case_id, original_filename, media_type, declared_size_bytes,
+                    chunk_size_bytes, total_chunks, storage_key, current_custodian_id, uploaded_by
+                )
+                values (%s, %s, %s, %s, %s, %s, %s, %s, %s)
+                returning id, case_id, original_filename, media_type, declared_size_bytes,
+                          chunk_size_bytes, total_chunks, status, sha256, storage_key,
+                          current_custodian_id, uploaded_by, created_at, sealed_at,
+                          rejection_rule, rejection_reason
+                """,
+                (
+                    case_id,
+                    original_filename,
+                    media_type,
+                    declared_size_bytes,
+                    chunk_size_bytes,
+                    total_chunks,
+                    storage_key,
+                    current_custodian_id,
+                    uploaded_by,
+                ),
+            ).fetchone()
+        return EvidenceRecord(**row)
+
+    def get_evidence(self, evidence_id: UUID) -> EvidenceRecord | None:
+        with self._connection() as connection:
+            row = connection.execute(
+                """
+                select id, case_id, original_filename, media_type, declared_size_bytes,
+                       chunk_size_bytes, total_chunks, status, sha256, storage_key,
+                       current_custodian_id, uploaded_by, created_at, sealed_at,
+                       rejection_rule, rejection_reason
+                from forensicvault.evidence
+                where id = %s
+                """,
+                (evidence_id,),
+            ).fetchone()
+        return EvidenceRecord(**row) if row else None
+
+    def list_evidence_for_case(self, case_id: UUID) -> list[EvidenceRecord]:
+        with self._connection() as connection:
+            rows = connection.execute(
+                """
+                select id, case_id, original_filename, media_type, declared_size_bytes,
+                       chunk_size_bytes, total_chunks, status, sha256, storage_key,
+                       current_custodian_id, uploaded_by, created_at, sealed_at,
+                       rejection_rule, rejection_reason
+                from forensicvault.evidence
+                where case_id = %s
+                order by created_at desc
+                """,
+                (case_id,),
+            ).fetchall()
+        return [EvidenceRecord(**row) for row in rows]
+
+    def save_chunk(self, evidence_id: UUID, chunk_index: int, size_bytes: int, sha256: str) -> None:
+        with self._connection() as connection:
+            connection.execute(
+                """
+                insert into forensicvault.evidence_chunks (evidence_id, chunk_index, size_bytes, sha256)
+                values (%s, %s, %s, %s)
+                on conflict (evidence_id, chunk_index) do nothing
+                """,
+                (evidence_id, chunk_index, size_bytes, sha256),
+            )
+
+    def list_chunks(self, evidence_id: UUID) -> list[ChunkRecord]:
+        with self._connection() as connection:
+            rows = connection.execute(
+                """
+                select evidence_id, chunk_index, size_bytes, sha256
+                from forensicvault.evidence_chunks
+                where evidence_id = %s
+                order by chunk_index asc
+                """,
+                (evidence_id,),
+            ).fetchall()
+        return [ChunkRecord(**row) for row in rows]
+
+    def finalize_evidence(
+        self,
+        evidence_id: UUID,
+        sha256: str,
+        manifest_data: dict[str, Any],
+        manifest_sha256: str,
+        engine_version: str,
+        user_id: UUID,
+    ) -> None:
+        with self._connection() as connection:
+            with connection.transaction():
+                connection.execute(
+                    """
+                    update forensicvault.evidence
+                    set status = 'sealed', sha256 = %s, sealed_at = now()
+                    where id = %s and status = 'uploading'
+                    """,
+                    (sha256, evidence_id),
+                )
+                connection.execute(
+                    """
+                    insert into forensicvault.evidence_manifests (
+                        evidence_id, algorithm, file_sha256, manifest, manifest_sha256, engine_version, created_by
+                    )
+                    values (%s, 'sha256', %s, %s, %s, %s, %s)
+                    """,
+                    (
+                        evidence_id,
+                        sha256,
+                        Jsonb(manifest_data),
+                        manifest_sha256,
+                        engine_version,
+                        user_id,
+                    ),
+                )
+
+    def reject_evidence(self, evidence_id: UUID, rule: str, reason: str) -> None:
+        with self._connection() as connection:
+            connection.execute(
+                """
+                update forensicvault.evidence
+                set status = 'rejected', rejection_rule = %s, rejection_reason = %s
+                where id = %s and status = 'uploading'
+                """,
+                (rule, reason, evidence_id),
+            )
+
+    # ---------------------------------------------------------------------------
+    # Custody Events (FR-4)
+    # ---------------------------------------------------------------------------
+
+    def append_custody_event(
+        self,
+        evidence_id: UUID,
+        event_type: str,
+        from_user_id: UUID | None,
+        to_user_id: UUID,
+        reason: str,
+        evidence_sha256: str,
+        recorded_by: UUID,
+    ) -> CustodyRecord:
+        with self._connection() as connection:
+            with connection.transaction():
+                connection.execute("select pg_advisory_xact_lock(%s)", (_CUSTODY_CHAIN_LOCK,))
+                tail = connection.execute(
+                    """
+                    select sequence_no, event_hash
+                    from forensicvault.custody_events
+                    where evidence_id = %s
+                    order by sequence_no desc
+                    limit 1
+                    """,
+                    (evidence_id,),
+                ).fetchone()
+
+                sequence_no = (tail["sequence_no"] + 1) if tail else 1
+                previous_hash = tail["event_hash"] if tail else None
+                occurred_at = datetime.now(UTC)
+
+                event_dict = {
+                    "sequence_no": sequence_no,
+                    "evidence_id": evidence_id,
+                    "event_type": event_type,
+                    "from_user_id": from_user_id,
+                    "to_user_id": to_user_id,
+                    "reason": reason,
+                    "evidence_sha256": evidence_sha256,
+                    "occurred_at": occurred_at,
+                }
+                event_hash = compute_custody_event_hash(event_dict, previous_hash)
+
+                row = connection.execute(
+                    """
+                    insert into forensicvault.custody_events (
+                        evidence_id, sequence_no, event_type, from_user_id, to_user_id,
+                        reason, evidence_sha256, previous_hash, event_hash, recorded_by, occurred_at
+                    )
+                    values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                    returning id, evidence_id, sequence_no, event_type, from_user_id, to_user_id,
+                              reason, evidence_sha256, previous_hash, event_hash, recorded_by, occurred_at
+                    """,
+                    (
+                        evidence_id,
+                        sequence_no,
+                        event_type,
+                        from_user_id,
+                        to_user_id,
+                        reason,
+                        evidence_sha256,
+                        previous_hash,
+                        event_hash,
+                        recorded_by,
+                        occurred_at,
+                    ),
+                ).fetchone()
+
+                # Update current_custodian_id on evidence table
+                connection.execute(
+                    """
+                    update forensicvault.evidence
+                    set current_custodian_id = %s
+                    where id = %s
+                    """,
+                    (to_user_id, evidence_id),
+                )
+
+        return CustodyRecord(**row)
+
+    def list_custody_events(self, evidence_id: UUID) -> list[CustodyRecord]:
+        with self._connection() as connection:
+            rows = connection.execute(
+                """
+                select id, evidence_id, sequence_no, event_type, from_user_id, to_user_id,
+                       reason, evidence_sha256, previous_hash, event_hash, recorded_by, occurred_at
+                from forensicvault.custody_events
+                where evidence_id = %s
+                order by sequence_no asc
+                """,
+                (evidence_id,),
+            ).fetchall()
+        return [CustodyRecord(**row) for row in rows]
+
+    # ---------------------------------------------------------------------------
+    # Sealed Notes (FR-5)
+    # ---------------------------------------------------------------------------
+
+    def append_sealed_note(
+        self, evidence_id: UUID, author_id: UUID, content: str
+    ) -> SealedNoteRecord:
+        with self._connection() as connection:
+            with connection.transaction():
+                connection.execute("select pg_advisory_xact_lock(%s)", (_NOTES_CHAIN_LOCK,))
+                tail = connection.execute(
+                    """
+                    select sequence_no, seal_hash
+                    from forensicvault.sealed_notes
+                    where evidence_id = %s
+                    order by sequence_no desc
+                    limit 1
+                    """,
+                    (evidence_id,),
+                ).fetchone()
+
+                sequence_no = (tail["sequence_no"] + 1) if tail else 1
+                previous_hash = tail["seal_hash"] if tail else None
+                created_at = datetime.now(UTC)
+                note_sha256 = sha256_bytes(content.encode("utf-8"))
+
+                note_dict = {
+                    "evidence_id": evidence_id,
+                    "sequence_no": sequence_no,
+                    "author_id": author_id,
+                    "content": content,
+                    "note_sha256": note_sha256,
+                    "created_at": created_at,
+                }
+                seal_hash = compute_note_seal_hash(note_dict, previous_hash)
+
+                row = connection.execute(
+                    """
+                    insert into forensicvault.sealed_notes (
+                        evidence_id, sequence_no, author_id, content, note_sha256,
+                        previous_hash, seal_hash, created_at
+                    )
+                    values (%s, %s, %s, %s, %s, %s, %s, %s)
+                    returning id, evidence_id, sequence_no, author_id, content,
+                              note_sha256, previous_hash, seal_hash, created_at
+                    """,
+                    (
+                        evidence_id,
+                        sequence_no,
+                        author_id,
+                        content,
+                        note_sha256,
+                        previous_hash,
+                        seal_hash,
+                        created_at,
+                    ),
+                ).fetchone()
+
+                author = connection.execute(
+                    "select username from forensicvault.users where id = %s", (author_id,)
+                ).fetchone()
+                username = author["username"] if author else "unknown"
+
+        return SealedNoteRecord(author_username=username, **row)
+
+    def list_sealed_notes(self, evidence_id: UUID) -> list[SealedNoteRecord]:
+        with self._connection() as connection:
+            rows = connection.execute(
+                """
+                select n.id, n.evidence_id, n.sequence_no, n.author_id, u.username as author_username,
+                       n.content, n.note_sha256, n.previous_hash, n.seal_hash, n.created_at
+                from forensicvault.sealed_notes n
+                join forensicvault.users u on u.id = n.author_id
+                where n.evidence_id = %s
+                order by n.sequence_no asc
+                """,
+                (evidence_id,),
+            ).fetchall()
+        return [SealedNoteRecord(**row) for row in rows]
+
+    # ---------------------------------------------------------------------------
+    # Audit Log (FR-6)
+    # ---------------------------------------------------------------------------
 
     def append_audit(self, event: AuditEvent) -> dict[str, Any]:
         entry = {
@@ -173,7 +613,6 @@ class PostgresRepository:
             "policy_version": event.policy_version,
             "details": event.details,
         }
-        # Reject anything that cannot be stored and hashed identically, up front.
         canonical_json(event.details)
 
         with self._connection() as connection:
@@ -232,7 +671,6 @@ class PostgresRepository:
 
     def iter_audit_chain(self) -> Iterator[dict[str, Any]]:
         with self._connection() as connection:
-            # A named cursor streams from the server rather than loading the whole log.
             with connection.cursor(name="audit_chain_walk") as cursor:
                 cursor.itersize = 1000
                 cursor.execute(

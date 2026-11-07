@@ -36,6 +36,82 @@ class SessionRecord:
 
 
 @dataclass(frozen=True)
+class CaseRecord:
+    id: UUID
+    case_number: str
+    title: str
+    status: str
+    created_by: UUID
+    created_at: datetime
+
+
+@dataclass(frozen=True)
+class CaseMemberRecord:
+    case_id: UUID
+    user_id: UUID
+    role: str
+    username: str
+
+
+@dataclass(frozen=True)
+class EvidenceRecord:
+    id: UUID
+    case_id: UUID
+    original_filename: str
+    media_type: str
+    declared_size_bytes: int
+    chunk_size_bytes: int
+    total_chunks: int
+    status: str
+    sha256: str | None
+    storage_key: str
+    current_custodian_id: UUID
+    uploaded_by: UUID
+    created_at: datetime
+    sealed_at: datetime | None
+    rejection_rule: str | None = None
+    rejection_reason: str | None = None
+
+
+@dataclass(frozen=True)
+class ChunkRecord:
+    evidence_id: UUID
+    chunk_index: int
+    size_bytes: int
+    sha256: str
+
+
+@dataclass(frozen=True)
+class CustodyRecord:
+    id: UUID
+    evidence_id: UUID
+    sequence_no: int
+    event_type: str
+    from_user_id: UUID | None
+    to_user_id: UUID
+    reason: str
+    evidence_sha256: str
+    previous_hash: str | None
+    event_hash: str
+    recorded_by: UUID
+    occurred_at: datetime
+
+
+@dataclass(frozen=True)
+class SealedNoteRecord:
+    id: UUID
+    evidence_id: UUID
+    sequence_no: int
+    author_id: UUID
+    author_username: str
+    content: str
+    note_sha256: str
+    previous_hash: str | None
+    seal_hash: str
+    created_at: datetime
+
+
+@dataclass(frozen=True)
 class AuditEvent:
     occurred_at: datetime
     action: str
@@ -56,7 +132,11 @@ class Repository(Protocol):
 
     def create_user(self, username: str, password_hash: str, role: str) -> UserRecord: ...
 
+    def list_users(self) -> list[UserRecord]: ...
+
     def get_user_by_username(self, username: str) -> UserRecord | None: ...
+
+    def get_user_by_id(self, user_id: UUID) -> UserRecord | None: ...
 
     def record_login(self, user_id: UUID) -> None: ...
 
@@ -68,6 +148,73 @@ class Repository(Protocol):
 
     def get_case_role(self, case_id: UUID, user_id: UUID) -> str | None: ...
 
+    # Cases
+    def create_case(self, case_number: str, title: str, created_by: UUID) -> CaseRecord: ...
+
+    def get_case(self, case_id: UUID) -> CaseRecord | None: ...
+
+    def list_cases_for_user(self, user_id: UUID, role: str) -> list[CaseRecord]: ...
+
+    def add_case_member(self, case_id: UUID, user_id: UUID, role: str, added_by: UUID) -> None: ...
+
+    def list_case_members(self, case_id: UUID) -> list[CaseMemberRecord]: ...
+
+    # Evidence
+    def create_evidence(
+        self,
+        case_id: UUID,
+        original_filename: str,
+        media_type: str,
+        declared_size_bytes: int,
+        chunk_size_bytes: int,
+        total_chunks: int,
+        storage_key: str,
+        current_custodian_id: UUID,
+        uploaded_by: UUID,
+    ) -> EvidenceRecord: ...
+
+    def get_evidence(self, evidence_id: UUID) -> EvidenceRecord | None: ...
+
+    def list_evidence_for_case(self, case_id: UUID) -> list[EvidenceRecord]: ...
+
+    def save_chunk(self, evidence_id: UUID, chunk_index: int, size_bytes: int, sha256: str) -> None: ...
+
+    def list_chunks(self, evidence_id: UUID) -> list[ChunkRecord]: ...
+
+    def finalize_evidence(
+        self,
+        evidence_id: UUID,
+        sha256: str,
+        manifest_data: dict[str, Any],
+        manifest_sha256: str,
+        engine_version: str,
+        user_id: UUID,
+    ) -> None: ...
+
+    def reject_evidence(self, evidence_id: UUID, rule: str, reason: str) -> None: ...
+
+    # Custody
+    def append_custody_event(
+        self,
+        evidence_id: UUID,
+        event_type: str,
+        from_user_id: UUID | None,
+        to_user_id: UUID,
+        reason: str,
+        evidence_sha256: str,
+        recorded_by: UUID,
+    ) -> CustodyRecord: ...
+
+    def list_custody_events(self, evidence_id: UUID) -> list[CustodyRecord]: ...
+
+    # Sealed Notes
+    def append_sealed_note(
+        self, evidence_id: UUID, author_id: UUID, content: str
+    ) -> SealedNoteRecord: ...
+
+    def list_sealed_notes(self, evidence_id: UUID) -> list[SealedNoteRecord]: ...
+
+    # Audit
     def append_audit(self, event: AuditEvent) -> dict[str, Any]:
         """Add an entry to the end of the hash chain. Must be safe under concurrency."""
         ...
