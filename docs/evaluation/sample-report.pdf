@@ -1,0 +1,110 @@
+%PDF-1.4
+%‚„œ”
+1 0 obj
+<< /Type /Catalog /Pages 2 0 R >>
+endobj
+2 0 obj
+<< /Type /Pages /Kids [7 0 R 9 0 R] /Count 2 >>
+endobj
+3 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>
+endobj
+4 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>
+endobj
+5 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Courier /Encoding /WinAnsiEncoding >>
+endobj
+6 0 obj
+<< /Length 4369 >>
+stream
+BT /F2 16 Tf 50 762.4 Td (Chain-of-Custody Verification Report) Tj ET
+BT /F1 10 Tf 50 742.9 Td (Case: EVAL-f9fff2 - Evaluation run f9fff2 \(open\)) Tj ET
+BT /F2 10 Tf 50 725.4 Td (Verdict: VERIFIED_AUTHENTIC) Tj ET
+BT /F1 10 Tf 50 707.9 Td (3 item\(s\): 3 sealed, 0 rejected, 0 finding\(s\).) Tj ET
+BT /F1 10 Tf 50 690.4 Td (Recommended action: No action needed. All sealed evidence matches its intake records.) Tj ET
+BT /F1 10 Tf 50 672.9 Td (Exported by eval-f9fff2-analyst \(analyst\) at 2026-11-23T22:47:33.049523+00:00. Engine 1.0.0, policy) Tj ET
+BT /F1 10 Tf 50 659.4 Td (2026.1.) Tj ET
+BT /F1 10 Tf 50 641.9 Td (Report ID: 36cf26bbca0c49c1aaff174636f1e7cd) Tj ET
+BT /F1 10 Tf 50 624.4 Td (Report SHA-256 \(of the JSON form\):) Tj ET
+BT /F3 8 Tf 50 613.6 Td (0bb147fa8128f48a26b5fd8368eaf84e1e7de805b5ff79dc9145b59d02580698) Tj ET
+0.7 G 50 605.6 m 545 605.6 l S 0 G
+BT /F2 12 Tf 50 575.4 Td (Findings) Tj ET
+BT /F1 10 Tf 50 555.9 Td (None.) Tj ET
+BT /F2 12 Tf 50 527.7 Td (Evidence) Tj ET
+BT /F2 10 Tf 50 508.2 Td (network_traffic_again.pcap  \(application/vnd.tcpdump.pcap, 97 bytes, sealed\)) Tj ET
+BT /F3 8 Tf 50 495.4 Td (Recorded SHA-256: 908892182de2f81d927c1938470a94994fa6707a7a8031c538c3a9f7a92eb451) Tj ET
+BT /F3 8 Tf 50 483.6 Td (Current  SHA-256: 908892182de2f81d927c1938470a94994fa6707a7a8031c538c3a9f7a92eb451) Tj ET
+BT /F1 10 Tf 50 469.1 Td (Integrity: PASS [evidence.hash_intact] Evidence SHA-256 matches the sealed record.) Tj ET
+BT /F1 10 Tf 50 454.6 Td (- PASS evidence.hash_intact: Evidence SHA-256 matches the sealed record.) Tj ET
+BT /F1 10 Tf 50 441.1 Td (- PASS chunks.intact: All 4 chunks match their recorded hashes.) Tj ET
+BT /F1 10 Tf 50 427.6 Td (- PASS manifest.intact: The manifest matches its recorded hash.) Tj ET
+BT /F1 10 Tf 50 414.1 Td (Custody chain: PASS \(1 events\). Current custodian: eval-f9fff2-analyst.) Tj ET
+BT /F1 10 Tf 50 399.6 Td (#1 intake - -> eval-f9fff2-analyst at 2026-11-23T22:47:32.812296+00:00: Initial evidence intake and) Tj ET
+BT /F1 10 Tf 50 386.1 Td (SHA-256 sealing) Tj ET
+BT /F1 10 Tf 50 372.6 Td (Sealed notes: PASS \(0 notes, contents withheld\).) Tj ET
+0.7 G 50 364.6 m 545 364.6 l S 0 G
+BT /F2 10 Tf 50 345.1 Td (syslog_extract.log  \(text/plain, 320 bytes, sealed\)) Tj ET
+BT /F3 8 Tf 50 332.3 Td (Recorded SHA-256: ade85d96cc647bbdf4d9a3c1e529096e5a7682d544d5f7a13a8c050a8833cb89) Tj ET
+BT /F3 8 Tf 50 320.5 Td (Current  SHA-256: ade85d96cc647bbdf4d9a3c1e529096e5a7682d544d5f7a13a8c050a8833cb89) Tj ET
+BT /F1 10 Tf 50 306.0 Td (Integrity: PASS [evidence.hash_intact] Evidence SHA-256 matches the sealed record.) Tj ET
+BT /F1 10 Tf 50 291.5 Td (- PASS evidence.hash_intact: Evidence SHA-256 matches the sealed record.) Tj ET
+BT /F1 10 Tf 50 278.0 Td (- PASS chunks.intact: All 10 chunks match their recorded hashes.) Tj ET
+BT /F1 10 Tf 50 264.5 Td (- PASS manifest.intact: The manifest matches its recorded hash.) Tj ET
+BT /F1 10 Tf 50 251.0 Td (Custody chain: PASS \(1 events\). Current custodian: eval-f9fff2-analyst.) Tj ET
+BT /F1 10 Tf 50 236.5 Td (#1 intake - -> eval-f9fff2-analyst at 2026-11-23T22:47:32.293144+00:00: Initial evidence intake and) Tj ET
+BT /F1 10 Tf 50 223.0 Td (SHA-256 sealing) Tj ET
+BT /F1 10 Tf 50 209.5 Td (Sealed notes: PASS \(0 notes, contents withheld\).) Tj ET
+0.7 G 50 201.5 m 545 201.5 l S 0 G
+BT /F2 10 Tf 50 182.0 Td (network_traffic.pcap  \(application/vnd.tcpdump.pcap, 97 bytes, sealed\)) Tj ET
+BT /F3 8 Tf 50 169.2 Td (Recorded SHA-256: 908892182de2f81d927c1938470a94994fa6707a7a8031c538c3a9f7a92eb451) Tj ET
+BT /F3 8 Tf 50 157.4 Td (Current  SHA-256: 908892182de2f81d927c1938470a94994fa6707a7a8031c538c3a9f7a92eb451) Tj ET
+BT /F1 10 Tf 50 142.9 Td (Integrity: PASS [evidence.hash_intact] Evidence SHA-256 matches the sealed record.) Tj ET
+BT /F1 10 Tf 50 128.4 Td (- PASS evidence.hash_intact: Evidence SHA-256 matches the sealed record.) Tj ET
+BT /F1 10 Tf 50 114.9 Td (- PASS chunks.intact: All 4 chunks match their recorded hashes.) Tj ET
+BT /F1 10 Tf 50 101.4 Td (- PASS manifest.intact: The manifest matches its recorded hash.) Tj ET
+BT /F1 10 Tf 50 87.9 Td (Custody chain: PASS \(3 events\). Current custodian: eval-f9fff2-analyst.) Tj ET
+BT /F1 10 Tf 50 73.4 Td (#1 intake - -> eval-f9fff2-analyst at 2026-11-23T22:47:29.354762+00:00: Initial evidence intake and) Tj ET
+BT /F1 8 Tf 50 30 Td (ForensicVault report EVAL-f9fff2 - page 1 of 2) Tj ET
+endstream
+endobj
+7 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 3 0 R /F2 4 0 R /F3 5 0 R >> >> /Contents 6 0 R >>
+endobj
+8 0 obj
+<< /Length 619 >>
+stream
+BT /F1 10 Tf 50 778.5 Td (SHA-256 sealing) Tj ET
+BT /F1 10 Tf 50 765.0 Td (#2 transfer eval-f9fff2-analyst -> eval-f9fff2-analyst2 at 2026-11-23T22:47:29.787701+00:00:) Tj ET
+BT /F1 10 Tf 50 751.5 Td (Handover to second analyst for review) Tj ET
+BT /F1 10 Tf 50 738.0 Td (#3 transfer eval-f9fff2-analyst2 -> eval-f9fff2-analyst at 2026-11-23T22:47:30.984554+00:00:) Tj ET
+BT /F1 10 Tf 50 724.5 Td (Concurrent handover) Tj ET
+BT /F1 10 Tf 50 711.0 Td (Sealed notes: PASS \(0 notes, contents withheld\).) Tj ET
+0.7 G 50 703.0 m 545 703.0 l S 0 G
+BT /F1 8 Tf 50 30 Td (ForensicVault report EVAL-f9fff2 - page 2 of 2) Tj ET
+endstream
+endobj
+9 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 3 0 R /F2 4 0 R /F3 5 0 R >> >> /Contents 8 0 R >>
+endobj
+10 0 obj
+<< /Title (ForensicVault report EVAL-f9fff2) /Producer (ForensicVault) >>
+endobj
+xref
+0 11
+0000000000 65535 f 
+0000000015 00000 n 
+0000000064 00000 n 
+0000000127 00000 n 
+0000000224 00000 n 
+0000000326 00000 n 
+0000000421 00000 n 
+0000004842 00000 n 
+0000004988 00000 n 
+0000005658 00000 n 
+0000005804 00000 n 
+trailer
+<< /Size 11 /Root 1 0 R /Info 10 0 R >>
+startxref
+5894
+%%EOF

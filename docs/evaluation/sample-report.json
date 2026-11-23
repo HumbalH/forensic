@@ -1,0 +1,229 @@
+{
+  "report_id": "d53f41aea0bd41728d4ab2966475e2f4",
+  "engine_version": "1.0.0",
+  "policy_version": "2026.1",
+  "generated_at": "2026-11-23T22:47:32.952746+00:00",
+  "exported_by": {
+    "username": "eval-f9fff2-analyst",
+    "role": "analyst"
+  },
+  "case": {
+    "id": "f0cde81b-a0be-4b30-b693-4525872eb60d",
+    "case_number": "EVAL-f9fff2",
+    "title": "Evaluation run f9fff2",
+    "status": "open",
+    "created_at": "2026-11-23T22:47:29.109144+00:00",
+    "members": [
+      {
+        "username": "eval-f9fff2-analyst",
+        "role": "analyst"
+      },
+      {
+        "username": "eval-f9fff2-analyst2",
+        "role": "analyst"
+      },
+      {
+        "username": "eval-f9fff2-viewer",
+        "role": "viewer"
+      }
+    ]
+  },
+  "summary": {
+    "total_items": 3,
+    "sealed_items": 3,
+    "rejected_items": 0,
+    "findings": 0,
+    "verdict": "VERIFIED_AUTHENTIC",
+    "recommended_action": "No action needed. All sealed evidence matches its intake records."
+  },
+  "findings": [],
+  "evidence_items": [
+    {
+      "id": "873cc107-41b7-4337-8217-3afae9ddf223",
+      "filename": "network_traffic_again.pcap",
+      "media_type": "application/vnd.tcpdump.pcap",
+      "size_bytes": 97,
+      "status": "sealed",
+      "sha256": "908892182de2f81d927c1938470a94994fa6707a7a8031c538c3a9f7a92eb451",
+      "sealed_at": "2026-11-23T22:47:32.791900+00:00",
+      "current_custodian": "eval-f9fff2-analyst",
+      "integrity": {
+        "ok": true,
+        "rule": "evidence.hash_intact",
+        "reason": "Evidence SHA-256 matches the sealed record.",
+        "calculated_sha256": "908892182de2f81d927c1938470a94994fa6707a7a8031c538c3a9f7a92eb451",
+        "checks": [
+          {
+            "ok": true,
+            "rule": "evidence.hash_intact",
+            "reason": "Evidence SHA-256 matches the sealed record."
+          },
+          {
+            "ok": true,
+            "rule": "chunks.intact",
+            "reason": "All 4 chunks match their recorded hashes."
+          },
+          {
+            "ok": true,
+            "rule": "manifest.intact",
+            "reason": "The manifest matches its recorded hash."
+          }
+        ],
+        "duration_ms": 10.31
+      },
+      "custody_chain": {
+        "intact": true,
+        "rule": "custody.chain_intact",
+        "reason": "All 1 custody events are intact.",
+        "events": [
+          {
+            "sequence_no": 1,
+            "event_type": "intake",
+            "from": null,
+            "to": "eval-f9fff2-analyst",
+            "reason": "Initial evidence intake and SHA-256 sealing",
+            "occurred_at": "2026-11-23T22:47:32.812296+00:00",
+            "event_hash": "d7e4b1d0c4e71c9963280ea6b31040d1f5188584d3d35f6c7ccc2f1a3518eccf"
+          }
+        ]
+      },
+      "sealed_notes": {
+        "count": 0,
+        "intact": true,
+        "rule": "notes.intact",
+        "last_seal_hash": null
+      }
+    },
+    {
+      "id": "707515f0-40d5-42fc-a9b9-e80ace0e85ba",
+      "filename": "syslog_extract.log",
+      "media_type": "text/plain",
+      "size_bytes": 320,
+      "status": "sealed",
+      "sha256": "ade85d96cc647bbdf4d9a3c1e529096e5a7682d544d5f7a13a8c050a8833cb89",
+      "sealed_at": "2026-11-23T22:47:32.268508+00:00",
+      "current_custodian": "eval-f9fff2-analyst",
+      "integrity": {
+        "ok": true,
+        "rule": "evidence.hash_intact",
+        "reason": "Evidence SHA-256 matches the sealed record.",
+        "calculated_sha256": "ade85d96cc647bbdf4d9a3c1e529096e5a7682d544d5f7a13a8c050a8833cb89",
+        "checks": [
+          {
+            "ok": true,
+            "rule": "evidence.hash_intact",
+            "reason": "Evidence SHA-256 matches the sealed record."
+          },
+          {
+            "ok": true,
+            "rule": "chunks.intact",
+            "reason": "All 10 chunks match their recorded hashes."
+          },
+          {
+            "ok": true,
+            "rule": "manifest.intact",
+            "reason": "The manifest matches its recorded hash."
+          }
+        ],
+        "duration_ms": 10.3
+      },
+      "custody_chain": {
+        "intact": true,
+        "rule": "custody.chain_intact",
+        "reason": "All 1 custody events are intact.",
+        "events": [
+          {
+            "sequence_no": 1,
+            "event_type": "intake",
+            "from": null,
+            "to": "eval-f9fff2-analyst",
+            "reason": "Initial evidence intake and SHA-256 sealing",
+            "occurred_at": "2026-11-23T22:47:32.293144+00:00",
+            "event_hash": "b32be3878fc321dd163ca1bc209ec73a57dc20f0cfa2a9a731f29312c8daf568"
+          }
+        ]
+      },
+      "sealed_notes": {
+        "count": 0,
+        "intact": true,
+        "rule": "notes.intact",
+        "last_seal_hash": null
+      }
+    },
+    {
+      "id": "a8ff1015-7454-477b-a604-f04ffdc605ac",
+      "filename": "network_traffic.pcap",
+      "media_type": "application/vnd.tcpdump.pcap",
+      "size_bytes": 97,
+      "status": "sealed",
+      "sha256": "908892182de2f81d927c1938470a94994fa6707a7a8031c538c3a9f7a92eb451",
+      "sealed_at": "2026-11-23T22:47:29.334415+00:00",
+      "current_custodian": "eval-f9fff2-analyst",
+      "integrity": {
+        "ok": true,
+        "rule": "evidence.hash_intact",
+        "reason": "Evidence SHA-256 matches the sealed record.",
+        "calculated_sha256": "908892182de2f81d927c1938470a94994fa6707a7a8031c538c3a9f7a92eb451",
+        "checks": [
+          {
+            "ok": true,
+            "rule": "evidence.hash_intact",
+            "reason": "Evidence SHA-256 matches the sealed record."
+          },
+          {
+            "ok": true,
+            "rule": "chunks.intact",
+            "reason": "All 4 chunks match their recorded hashes."
+          },
+          {
+            "ok": true,
+            "rule": "manifest.intact",
+            "reason": "The manifest matches its recorded hash."
+          }
+        ],
+        "duration_ms": 9.29
+      },
+      "custody_chain": {
+        "intact": true,
+        "rule": "custody.chain_intact",
+        "reason": "All 3 custody events are intact.",
+        "events": [
+          {
+            "sequence_no": 1,
+            "event_type": "intake",
+            "from": null,
+            "to": "eval-f9fff2-analyst",
+            "reason": "Initial evidence intake and SHA-256 sealing",
+            "occurred_at": "2026-11-23T22:47:29.354762+00:00",
+            "event_hash": "076449dcab89d0c1ae5c45ec87c222421bf929454c439a8784316525d7a837f7"
+          },
+          {
+            "sequence_no": 2,
+            "event_type": "transfer",
+            "from": "eval-f9fff2-analyst",
+            "to": "eval-f9fff2-analyst2",
+            "reason": "Handover to second analyst for review",
+            "occurred_at": "2026-11-23T22:47:29.787701+00:00",
+            "event_hash": "375892a7c774b98b1050517ead002549923327cd737b24d07f3568356d50b2cc"
+          },
+          {
+            "sequence_no": 3,
+            "event_type": "transfer",
+            "from": "eval-f9fff2-analyst2",
+            "to": "eval-f9fff2-analyst",
+            "reason": "Concurrent handover",
+            "occurred_at": "2026-11-23T22:47:30.984554+00:00",
+            "event_hash": "c96f970af7b278ffa8512706c8fa2985a14a73b6dd9e27f1f58d4fe4fd0d4a02"
+          }
+        ]
+      },
+      "sealed_notes": {
+        "count": 0,
+        "intact": true,
+        "rule": "notes.intact",
+        "last_seal_hash": null
+      }
+    }
+  ],
+  "report_sha256": "f25994f38f19dda909d173e57b5c51b805fbe5c0e93b84c4ef7a8f8b3c58231f"
+}

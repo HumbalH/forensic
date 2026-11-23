@@ -4,15 +4,30 @@ Evidence intake and chain-of-custody portal. It preserves hashes, custody events
 
 ## Status
 
-| Area | State |
-| --- | --- |
-| FR-1 Case roles | Done on the server: policy engine, login, sessions, CSRF, role checks on every route |
-| FR-6 Access audit | Done: hash-chained log, admin list and verify endpoints, dashboard view |
-| Database schema | Done for users, sessions, cases, evidence, chunks, manifests, custody, audit |
-| Security engine | Hashing, manifests, file validation, policy, audit chain, credentials, rate limiting |
-| FR-2, FR-3, FR-4, FR-5, FR-7 | Not built. Routes exist with real role checks and return `501 NOT_IMPLEMENTED` |
+All seven functional requirements from Proposal 45 are built and enforced on the server. 289 automated tests pass, and all 9 cases in the live evaluation pass ([results](docs/evaluation/RESULTS.md)).
 
-Sealed notes (FR-5) still need a table in the schema.
+| Requirement | Where |
+| --- | --- |
+| FR-1 Case roles | `security_engine/policy.py`, `app/api/deps.py` |
+| FR-2 Chunked upload | `app/api/routes/evidence.py`, `security_engine/file_validation.py` |
+| FR-3 SHA-256 manifest | `security_engine/manifest.py` |
+| FR-4 Custody transfer | `app/api/routes/custody.py`, `security_engine/custody.py` |
+| FR-5 Sealed notes | `app/api/routes/notes.py`, `security_engine/notes.py` |
+| FR-6 Access audit | `app/api/routes/audit.py`, `security_engine/audit_chain.py` |
+| FR-7 Verification and PDF/JSON report | `app/api/routes/reports.py`, `app/services/pdf.py` |
+
+## Documents
+
+| Document | Contents |
+| --- | --- |
+| [Final report](docs/FINAL_REPORT.md) | Requirements coverage, design decisions, results, every claim linked to evidence |
+| [Architecture](docs/ARCHITECTURE.md) | Layers, data-flow diagram with trust boundaries, data model, result and audit formats, API |
+| [Threat model](docs/THREAT_MODEL.md) | 15 threats mapped to mitigations and tests |
+| [Test plan and results](docs/TEST_PLAN.md) | Test layers, evaluation cases, defects found and fixed |
+| [Evaluation results](docs/evaluation/RESULTS.md) | Latest run of `scripts/run_evaluations.py` |
+| [User and administrator guide](docs/USER_GUIDE.md) | Workflows per role, recovery, backups |
+| [Limitations and ethics](docs/LIMITATIONS_AND_ETHICS.md) | Known gaps and the ethics statement |
+| [Demo script](docs/DEMO_SCRIPT.md) | 13-minute walkthrough |
 
 ## Layout
 
@@ -21,7 +36,7 @@ forensicvault/
 ├── frontend/               Next.js (TypeScript, Tailwind)
 │   └── src/
 │       ├── app/            login page and dashboard
-│       ├── components/     audit log panel
+│       ├── components/     case, evidence, custody, notes, audit and admin panels
 │       └── lib/api.ts      API client
 ├── backend/
 │   ├── app/                FastAPI service
@@ -36,7 +51,12 @@ forensicvault/
 │   └── tests/
 ├── db/
 │   ├── schema.sql          PostgreSQL / Supabase schema
+│   ├── migrations/         changes for databases created from an older schema.sql
 │   └── check_schema.sql    proves the append-only and validation rules hold
+├── docs/                   report, architecture, threat model, guides, evaluation results
+├── sample_data/            safe synthetic evidence files
+├── scripts/
+│   └── run_evaluations.py  live evaluation runner (T1-T6, T-final)
 └── docker-compose.yml      optional local Postgres
 ```
 
@@ -69,6 +89,12 @@ alter role forensicvault_app login password 'YOUR_PASSWORD';
 ```
 
 Tables live in the `forensicvault` schema rather than `public`, so Supabase's auto-generated REST API doesn't expose them. Don't add that schema to the API's exposed schemas.
+
+If your database was created before the intake policy table existed, apply the migration once:
+
+```bash
+docker compose exec -T db psql -U postgres -d forensicvault -v ON_ERROR_STOP=1 < db/migrations/001_policy_config.sql
+```
 
 ### 2. Backend
 
@@ -148,6 +174,8 @@ The database tests skip unless they have a superuser URL. They create and drop t
 TEST_DATABASE_ADMIN_URL=postgresql://postgres:local_dev_only@127.0.0.1:5433/postgres pytest
 ```
 
+To run the live evaluation (T1-T6, T-final and measurements), see [docs/TEST_PLAN.md](docs/TEST_PLAN.md#running-it). It writes `docs/evaluation/RESULTS.md`.
+
 To check the schema's rules directly, from the repo root:
 
 ```bash
@@ -181,18 +209,21 @@ Every error has the same shape, and the codes are stable. Stack traces only go t
 | `AUTH_INVALID_CREDENTIALS` | 401 | Wrong username or password |
 | `FORBIDDEN` | 403 | Role check failed |
 | `CSRF_FAILED` | 403 | Missing or wrong `X-CSRF-Token` |
-| `NOT_FOUND` | 404 | No such route |
+| `NOT_FOUND` | 404 | No such route or record |
+| `CONFLICT` | 409 | Another request changed the record first, or a recorded chunk was sent with different bytes |
 | `METHOD_NOT_ALLOWED` | 405 | Wrong method for the route |
 | `PAYLOAD_TOO_LARGE` | 413 | Body over the limit |
 | `VALIDATION_FAILED` | 422 | Bad input. Lists fields and error types, never the submitted values |
 | `RATE_LIMITED` | 429 | Too many failed logins. See `Retry-After` |
 | `BAD_REQUEST` | 400 | Other malformed request |
 | `INTERNAL_ERROR` | 500 | Unexpected error |
-| `NOT_IMPLEMENTED` | 501 | Feature not built yet |
 | `SERVICE_UNAVAILABLE` | 503 | Database unreachable |
 
 ## Known limitations
 
+The full list is in [docs/LIMITATIONS_AND_ETHICS.md](docs/LIMITATIONS_AND_ETHICS.md). The ones most likely to matter day to day:
+
 - The login rate limiter is held in memory, so it resets on restart and isn't shared between worker processes. Behind the Next.js proxy every client has the same address, so it effectively limits per username.
 - Sessions expire a fixed time after login, with no idle timeout.
-- Audit rows and session rows are written separately, not in one transaction, so a crash between them could leave a session with no login event.
+- Hash chains are not anchored outside the database, so a superuser who rewrites a whole chain consistently is not detected.
+- Evidence files are stored unencrypted under `backend/evidence_storage`.
