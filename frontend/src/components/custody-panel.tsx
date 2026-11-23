@@ -1,6 +1,6 @@
 "use client";
 
-import { type FormEvent, useEffect, useState } from "react";
+import { type FormEvent, useCallback, useEffect, useState } from "react";
 import {
   type CaseMember,
   type CustodyLog,
@@ -15,6 +15,7 @@ type Props = {
   currentUserId: string;
   csrfToken: string;
   caseMembers: CaseMember[];
+  onTransferred: () => void;
 };
 
 export function CustodyPanel({
@@ -24,6 +25,7 @@ export function CustodyPanel({
   currentUserId,
   csrfToken,
   caseMembers,
+  onTransferred,
 }: Props) {
   const [log, setLog] = useState<CustodyLog | null>(null);
   const [loading, setLoading] = useState(true);
@@ -37,26 +39,51 @@ export function CustodyPanel({
 
   const isCurrentHolder = currentUserId === currentCustodianId;
 
-  async function loadCustody() {
-    setLoading(true);
+  const loadCustody = useCallback(async () => {
     try {
-      const data = await listCustodyEvents(caseId, evidenceId);
-      setLog(data);
+      setLog(await listCustodyEvents(caseId, evidenceId));
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to load custody log.");
     } finally {
       setLoading(false);
     }
-  }
+  }, [caseId, evidenceId]);
 
   useEffect(() => {
-    loadCustody();
+    let cancelled = false;
+    listCustodyEvents(caseId, evidenceId)
+      .then((data) => {
+        if (!cancelled) setLog(data);
+      })
+      .catch((err: unknown) => {
+        if (!cancelled) setError(err instanceof Error ? err.message : "Failed to load custody log.");
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
   }, [caseId, evidenceId]);
+
+  const nameOf = (userId: string | null) =>
+    userId ? (caseMembers.find((m) => m.user_id === userId)?.username ?? userId.slice(0, 8)) : "-";
+  // Only analysts on the case may hold evidence; the server enforces the same rule.
+  const recipients = caseMembers.filter((m) => m.role === "analyst" && m.user_id !== currentUserId);
 
   async function handleTransfer(e: FormEvent) {
     e.preventDefault();
     if (!toUserId || !reason.trim()) {
       setError("Please select a recipient and provide a transfer reason.");
+      return;
+    }
+    const recipient = nameOf(toUserId);
+    if (
+      !window.confirm(
+        `Transfer custody to ${recipient}?\n\nYou will no longer hold this evidence. ` +
+          "The transfer is signed into the custody chain and cannot be undone.",
+      )
+    ) {
       return;
     }
     setSubmitting(true);
@@ -67,6 +94,7 @@ export function CustodyPanel({
       setToUserId("");
       setReason("");
       await loadCustody();
+      onTransferred();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Custody transfer failed.");
     } finally {
@@ -92,6 +120,10 @@ export function CustodyPanel({
               {log.chain_intact ? "✓ Chain Intact" : "⚠ Chain Broken"}
             </span>
           )}
+          <span className="text-[11px] text-zinc-500">
+            Held by <strong className="font-mono">{nameOf(currentCustodianId)}</strong>
+            {isCurrentHolder && " (you)"}
+          </span>
         </div>
 
         {isCurrentHolder && (
@@ -111,31 +143,33 @@ export function CustodyPanel({
           className="rounded-lg border border-zinc-200 bg-zinc-50 p-3 dark:border-zinc-800 dark:bg-zinc-950/50 text-xs space-y-3"
         >
           <div>
-            <label className="block font-medium text-zinc-700 dark:text-zinc-300">
-              Transfer To (Case Member)
+            <label htmlFor="custody-recipient" className="block font-medium text-zinc-700 dark:text-zinc-300">
+              Transfer To (Case Analyst)
             </label>
             <select
+              id="custody-recipient"
               value={toUserId}
               onChange={(e) => setToUserId(e.target.value)}
               required
               className="mt-1 w-full rounded border border-zinc-300 bg-white p-1.5 text-xs outline-none dark:border-zinc-700 dark:bg-zinc-900"
             >
               <option value="">Select recipient...</option>
-              {caseMembers
-                .filter((m) => m.user_id !== currentUserId)
-                .map((m) => (
-                  <option key={m.user_id} value={m.user_id}>
-                    {m.username} ({m.role})
-                  </option>
-                ))}
+              {recipients.map((m) => (
+                <option key={m.user_id} value={m.user_id}>
+                  {m.username} ({m.role})
+                </option>
+              ))}
             </select>
           </div>
 
           <div>
-            <label className="block font-medium text-zinc-700 dark:text-zinc-300">
+            <label htmlFor="custody-reason" className="block font-medium text-zinc-700 dark:text-zinc-300">
               Reason for Custody Transfer
             </label>
             <input
+              id="custody-reason"
+              minLength={3}
+              maxLength={1000}
               type="text"
               value={reason}
               onChange={(e) => setReason(e.target.value)}
@@ -180,7 +214,10 @@ export function CustodyPanel({
                 </span>
               </div>
 
-              <p className="mt-1 font-medium text-zinc-800 dark:text-zinc-200">
+              <p className="mt-1 text-[11px] text-zinc-600 dark:text-zinc-400">
+                {nameOf(ev.from_user_id)} &rarr; {nameOf(ev.to_user_id)}
+              </p>
+              <p className="mt-0.5 font-medium text-zinc-800 dark:text-zinc-200">
                 {ev.reason}
               </p>
 
