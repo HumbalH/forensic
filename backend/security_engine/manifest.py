@@ -71,3 +71,38 @@ def verify_manifest(manifest: dict[str, Any], recorded_sha256: str) -> CheckResu
             False, "manifest.tampered", "The manifest does not match its recorded hash."
         )
     return CheckResult(True, "manifest.intact", "The manifest matches its recorded hash.")
+
+
+def verify_chunks(
+    recorded: Sequence[ChunkRecord], recomputed: Sequence[ChunkRecord | None]
+) -> CheckResult:
+    """Compare each chunk as stored now against the hash recorded at upload.
+
+    ``recomputed[i]`` is None when chunk i is no longer on disk. Naming the first
+    chunk that differs explains *where* evidence was altered, not just that it was.
+    """
+    if len(recorded) != len(recomputed):
+        return CheckResult(
+            False, "chunks.count_changed", "The number of stored chunks no longer matches the manifest."
+        )
+    for before, now in zip(recorded, recomputed, strict=True):
+        if now is None:
+            return CheckResult(
+                False, "evidence.chunk_missing", f"Chunk {before.index} is missing from storage."
+            )
+        if now.size_bytes != before.size_bytes:
+            return CheckResult(
+                False,
+                "evidence.chunk_resized",
+                f"Chunk {before.index} was {before.size_bytes} bytes at intake and is "
+                f"{now.size_bytes} bytes now.",
+            )
+        if not digests_match(now.sha256, before.sha256):
+            return CheckResult(
+                False,
+                "evidence.chunk_altered",
+                f"Chunk {before.index} no longer matches its SHA-256 recorded at intake.",
+            )
+    return CheckResult(
+        True, "chunks.intact", f"All {len(recorded)} chunks match their recorded hashes."
+    )

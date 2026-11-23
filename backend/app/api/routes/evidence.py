@@ -2,6 +2,8 @@
 
 import hashlib
 import os
+import time
+from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 from typing import Annotated, Any
@@ -17,18 +19,25 @@ from app.api.deps import (
     SettingsDep,
     require_case_permission,
 )
-from app.core.errors import ApiError, ErrorCode
-from app.repositories.base import ChunkRecord, EvidenceRecord
+from app.core.errors import ApiError, ErrorCode, conflict
+from app.repositories.base import ChunkRecord, ConcurrentModification, EvidenceRecord
 from app.services import audit
 from security_engine import ENGINE_VERSION
-from security_engine.file_validation import UploadPolicy, validate_content, validate_metadata
+from security_engine.file_validation import (
+    UploadPolicy,
+    validate_chunk_layout,
+    validate_content,
+    validate_metadata,
+)
 from security_engine.hashing import digests_match, sha256_bytes
 from security_engine.manifest import (
     ChunkRecord as ManifestChunkRecord,
     build_manifest,
     check_chunks_complete,
+    verify_chunks,
     verify_manifest,
 )
+from security_engine.results import CheckResult
 from security_engine.policy import Permission as P
 
 router = APIRouter(tags=["evidence"])
@@ -71,6 +80,7 @@ class ChunkUploadOut(BaseModel):
     chunk_index: int
     size_bytes: int
     sha256: str
+    replayed: bool = False
 
 
 class FinalizeOut(BaseModel):
@@ -82,6 +92,12 @@ class FinalizeOut(BaseModel):
     total_size_bytes: int
 
 
+class VerificationCheck(BaseModel):
+    ok: bool
+    rule: str
+    reason: str
+
+
 class VerificationOut(BaseModel):
     ok: bool
     rule: str
@@ -89,6 +105,10 @@ class VerificationOut(BaseModel):
     recorded_sha256: str
     calculated_sha256: str
     manifest_ok: bool
+    chunks_checked: int
+    checks: list[VerificationCheck]
+    engine_version: str
+    duration_ms: float
 
 
 def _evidence_out(e: EvidenceRecord) -> EvidenceOut:
@@ -128,11 +148,19 @@ def start_upload(
     request: Request,
     principal: Annotated[Principal, Depends(require_case_permission(P.EVIDENCE_UPLOAD))],
     repository: RepositoryDep,
+    settings: SettingsDep,
 ) -> EvidenceOut:
-    policy = UploadPolicy()
+    policy = current_upload_policy(repository)
     check = validate_metadata(
         body.original_filename, body.media_type, body.declared_size_bytes, policy
     )
+    if check.ok:
+        check = validate_chunk_layout(
+            body.declared_size_bytes,
+            body.chunk_size_bytes,
+            body.total_chunks,
+            settings.max_chunk_body_bytes,
+        )
     if not check.ok:
         audit.record(
             repository,
@@ -144,7 +172,11 @@ def start_upload(
             target_type="case",
             target_id=str(case_id),
             rule=check.rule,
-            details={"filename": body.original_filename, "media_type": body.media_type},
+            details={
+                "filename": body.original_filename,
+                "media_type": body.media_type,
+                "policy_config_version": policy.version,
+            },
         )
         raise ApiError(422, ErrorCode.VALIDATION_FAILED, check.reason)
 
@@ -173,10 +205,12 @@ def start_upload(
         actor_role=principal.role,
         target_type="evidence",
         target_id=str(evidence.id),
+        rule=check.rule,
         details={
             "original_filename": evidence.original_filename,
             "declared_size": evidence.declared_size_bytes,
             "total_chunks": evidence.total_chunks,
+            "policy_config_version": policy.version,
         },
     )
     return _evidence_out(evidence)
@@ -192,9 +226,7 @@ async def upload_chunk(
     repository: RepositoryDep,
     settings: SettingsDep,
 ) -> ChunkUploadOut:
-    evidence = repository.get_evidence(evidence_id)
-    if not evidence or evidence.case_id != case_id:
-        raise ApiError(404, ErrorCode.NOT_FOUND, "Evidence not found.")
+    evidence = _evidence_in_case(repository, case_id, evidence_id)
     if evidence.status != "uploading":
         raise ApiError(400, ErrorCode.BAD_REQUEST, f"Evidence is already {evidence.status}.")
     if chunk_index >= evidence.total_chunks:
@@ -205,6 +237,17 @@ async def upload_chunk(
         raise ApiError(400, ErrorCode.BAD_REQUEST, "Empty chunk data.")
     if len(data) > settings.max_chunk_body_bytes:
         raise ApiError(413, ErrorCode.PAYLOAD_TOO_LARGE, "Chunk exceeds maximum allowed size.")
+    if len(data) > evidence.chunk_size_bytes:
+        raise ApiError(
+            400, ErrorCode.BAD_REQUEST, "Chunk is larger than the chunk size declared at intake."
+        )
+
+    chunk_hash = sha256_bytes(data)
+
+    # A chunk can be sent again (a retry after a dropped connection) but never changed.
+    existing = repository.get_chunk(evidence_id, chunk_index)
+    if existing is not None:
+        return _replayed_or_conflict(existing, chunk_hash, request, principal, repository)
 
     # Magic byte signature check on initial chunk
     if chunk_index == 0:
@@ -225,12 +268,53 @@ async def upload_chunk(
             )
             raise ApiError(422, ErrorCode.VALIDATION_FAILED, content_check.reason)
 
-    chunk_hash = sha256_bytes(data)
-    chunk_path = STORAGE_DIR / evidence.storage_key / f"{chunk_index}.chunk"
-    chunk_path.write_bytes(data)
+    # Write beside the final name, record the hash, and only then move the file into
+    # place, so a racing upload of different bytes can never replace a recorded chunk.
+    chunk_dir = STORAGE_DIR / evidence.storage_key
+    chunk_dir.mkdir(parents=True, exist_ok=True)
+    temp_path = chunk_dir / f"{chunk_index}.{uuid4().hex}.tmp"
+    temp_path.write_bytes(data)
+    try:
+        stored = repository.save_chunk(evidence_id, chunk_index, len(data), chunk_hash)
+        if not digests_match(stored.sha256, chunk_hash):
+            return _replayed_or_conflict(stored, chunk_hash, request, principal, repository)
+        os.replace(temp_path, chunk_dir / f"{chunk_index}.chunk")
+    finally:
+        temp_path.unlink(missing_ok=True)
 
-    repository.save_chunk(evidence_id, chunk_index, len(data), chunk_hash)
     return ChunkUploadOut(chunk_index=chunk_index, size_bytes=len(data), sha256=chunk_hash)
+
+
+def _replayed_or_conflict(
+    existing: ChunkRecord,
+    chunk_hash: str,
+    request: Request,
+    principal: Principal,
+    repository: RepositoryDep,
+) -> ChunkUploadOut:
+    if digests_match(existing.sha256, chunk_hash):
+        return ChunkUploadOut(
+            chunk_index=existing.chunk_index,
+            size_bytes=existing.size_bytes,
+            sha256=existing.sha256,
+            replayed=True,
+        )
+    audit.record(
+        repository,
+        request,
+        action="evidence.chunk_conflict",
+        outcome="denied",
+        actor_user_id=principal.user_id,
+        actor_role=principal.role,
+        target_type="evidence",
+        target_id=str(existing.evidence_id),
+        rule="evidence.chunk_immutable",
+        details={"chunk_index": existing.chunk_index, "recorded_sha256": existing.sha256},
+    )
+    raise conflict(
+        f"Chunk {existing.chunk_index} was already received with different content "
+        "and cannot be replaced."
+    )
 
 
 @router.post("/cases/{case_id}/evidence/{evidence_id}/finalize")
@@ -241,11 +325,9 @@ def finalize_upload(
     principal: Annotated[Principal, Depends(require_case_permission(P.EVIDENCE_UPLOAD))],
     repository: RepositoryDep,
 ) -> FinalizeOut:
-    evidence = repository.get_evidence(evidence_id)
-    if not evidence or evidence.case_id != case_id:
-        raise ApiError(404, ErrorCode.NOT_FOUND, "Evidence not found.")
+    evidence = _evidence_in_case(repository, case_id, evidence_id)
     if evidence.status != "uploading":
-        raise ApiError(400, ErrorCode.BAD_REQUEST, f"Evidence is already {evidence.status}.")
+        raise conflict(f"Evidence is already {evidence.status}.")
 
     stored_chunks = repository.list_chunks(evidence_id)
     manifest_chunks = [
@@ -257,22 +339,35 @@ def finalize_upload(
     if not completeness.ok:
         raise ApiError(400, ErrorCode.BAD_REQUEST, completeness.reason)
 
-    # Stream chunks from disk to calculate full file SHA-256
+    # Re-read every chunk from disk: the file hash must cover the bytes actually
+    # stored, and each chunk must still match the hash recorded when it arrived.
     file_hasher = hashlib.sha256()
-    total_bytes = 0
-    chunk_dir = STORAGE_DIR / evidence.storage_key
-
-    for c in sorted(manifest_chunks, key=lambda x: x.index):
-        chunk_file = chunk_dir / f"{c.index}.chunk"
-        if not chunk_file.exists():
-            raise ApiError(500, ErrorCode.INTERNAL_ERROR, f"Missing chunk {c.index} on disk.")
-        chunk_bytes = chunk_file.read_bytes()
-        file_hasher.update(chunk_bytes)
-        total_bytes += len(chunk_bytes)
+    recomputed = _rehash_chunks(evidence, manifest_chunks, file_hasher)
+    chunk_check = verify_chunks(manifest_chunks, recomputed)
+    total_bytes = sum(c.size_bytes for c in manifest_chunks)
+    if chunk_check.ok and total_bytes != evidence.declared_size_bytes:
+        chunk_check = CheckResult(
+            False,
+            "evidence.size_mismatch",
+            f"Received {total_bytes} bytes but {evidence.declared_size_bytes} were declared.",
+        )
+    if not chunk_check.ok:
+        repository.reject_evidence(evidence_id, chunk_check.rule, chunk_check.reason)
+        audit.record(
+            repository,
+            request,
+            action="evidence.intake_rejected",
+            outcome="denied",
+            actor_user_id=principal.user_id,
+            actor_role=principal.role,
+            target_type="evidence",
+            target_id=str(evidence_id),
+            rule=chunk_check.rule,
+            details={"reason": chunk_check.reason},
+        )
+        raise ApiError(422, ErrorCode.VALIDATION_FAILED, chunk_check.reason)
 
     file_sha256 = file_hasher.hexdigest()
-
-    # Build manifest
     manifest_data, manifest_sha256 = build_manifest(
         evidence_id=str(evidence.id),
         original_filename=evidence.original_filename,
@@ -281,25 +376,17 @@ def finalize_upload(
         chunks=manifest_chunks,
     )
 
-    repository.finalize_evidence(
-        evidence_id=evidence_id,
-        sha256=file_sha256,
-        manifest_data=manifest_data,
-        manifest_sha256=manifest_sha256,
-        engine_version=ENGINE_VERSION,
-        user_id=principal.user_id,
-    )
-
-    # Initial custody intake event
-    repository.append_custody_event(
-        evidence_id=evidence_id,
-        event_type="intake",
-        from_user_id=None,
-        to_user_id=principal.user_id,
-        reason="Initial evidence intake and SHA-256 sealing",
-        evidence_sha256=file_sha256,
-        recorded_by=principal.user_id,
-    )
+    try:
+        repository.finalize_evidence(
+            evidence_id=evidence_id,
+            sha256=file_sha256,
+            manifest_data=manifest_data,
+            manifest_sha256=manifest_sha256,
+            engine_version=ENGINE_VERSION,
+            user_id=principal.user_id,
+        )
+    except ConcurrentModification:
+        raise conflict("Evidence was sealed or rejected by another request.") from None
 
     audit.record(
         repository,
@@ -310,10 +397,12 @@ def finalize_upload(
         actor_role=principal.role,
         target_type="evidence",
         target_id=str(evidence_id),
+        rule=chunk_check.rule,
         details={
             "file_sha256": file_sha256,
             "manifest_sha256": manifest_sha256,
             "size_bytes": total_bytes,
+            "engine_version": ENGINE_VERSION,
         },
     )
 
@@ -335,51 +424,142 @@ def verify_evidence(
     principal: Annotated[Principal, Depends(require_case_permission(P.EVIDENCE_VERIFY))],
     repository: RepositoryDep,
 ) -> VerificationOut:
-    evidence = repository.get_evidence(evidence_id)
-    if not evidence or evidence.case_id != case_id:
-        raise ApiError(404, ErrorCode.NOT_FOUND, "Evidence not found.")
+    evidence = _evidence_in_case(repository, case_id, evidence_id)
     if evidence.status != "sealed" or not evidence.sha256:
         raise ApiError(400, ErrorCode.BAD_REQUEST, "Evidence is not sealed.")
 
-    # Re-hash file from disk
-    chunk_dir = STORAGE_DIR / evidence.storage_key
-    file_hasher = hashlib.sha256()
-    chunks = repository.list_chunks(evidence_id)
-
-    for c in chunks:
-        chunk_file = chunk_dir / f"{c.chunk_index}.chunk"
-        if not chunk_file.exists():
-            return VerificationOut(
-                ok=False,
-                rule="evidence.chunk_missing",
-                reason=f"Chunk {c.chunk_index} is missing from disk store.",
-                recorded_sha256=evidence.sha256,
-                calculated_sha256="",
-                manifest_ok=False,
-            )
-        file_hasher.update(chunk_file.read_bytes())
-
-    calculated_hash = file_hasher.hexdigest()
-    matches = digests_match(calculated_hash, evidence.sha256)
+    result = run_verification(repository, evidence)
+    ok, decisive, checks = result.ok, result.decisive, result.checks
+    calculated, duration_ms = result.calculated_sha256, result.duration_ms
 
     audit.record(
         repository,
         request,
         action="evidence.verify",
-        outcome="success" if matches else "failure",
+        outcome="success" if ok else "failure",
         actor_user_id=principal.user_id,
         actor_role=principal.role,
         target_type="evidence",
         target_id=str(evidence_id),
-        details={"matches": matches, "calculated": calculated_hash},
+        rule=decisive.rule,
+        details={
+            "matches": ok,
+            "calculated": calculated,
+            "checks": {c.rule: c.ok for c in checks},
+            "duration_ms": duration_ms,
+        },
     )
 
     return VerificationOut(
-        ok=matches,
-        rule="evidence.hash_intact" if matches else "evidence.hash_mismatch",
-        reason="Evidence SHA-256 matches sealed record." if matches else "Evidence content has been altered or tampered with.",
+        ok=ok,
+        rule=decisive.rule,
+        reason=decisive.reason,
         recorded_sha256=evidence.sha256,
-        calculated_sha256=calculated_hash,
-        manifest_ok=matches,
+        calculated_sha256=calculated,
+        manifest_ok=result.manifest_ok,
+        chunks_checked=result.chunks_checked,
+        checks=[VerificationCheck(ok=c.ok, rule=c.rule, reason=c.reason) for c in checks],
+        engine_version=ENGINE_VERSION,
+        duration_ms=duration_ms,
+    )
+
+
+@dataclass(frozen=True)
+class VerificationResult:
+    ok: bool
+    decisive: CheckResult
+    checks: list[CheckResult]
+    calculated_sha256: str
+    manifest_ok: bool
+    chunks_checked: int
+    duration_ms: float
+
+
+def run_verification(repository: RepositoryDep, evidence: EvidenceRecord) -> VerificationResult:
+    """Re-hash sealed evidence from storage and compare it with every record of it.
+
+    Three independent checks: the whole-file SHA-256, each chunk's SHA-256, and the
+    manifest's own hash. The decisive one is the most specific failure.
+    """
+    started = time.perf_counter()
+    recorded = [
+        ManifestChunkRecord(index=c.chunk_index, size_bytes=c.size_bytes, sha256=c.sha256)
+        for c in repository.list_chunks(evidence.id)
+    ]
+    file_hasher = hashlib.sha256()
+    recomputed = _rehash_chunks(evidence, recorded, file_hasher)
+    calculated = file_hasher.hexdigest() if all(recomputed) else ""
+
+    chunk_check = verify_chunks(recorded, recomputed)
+    if calculated and evidence.sha256 and digests_match(calculated, evidence.sha256):
+        file_check = CheckResult(
+            True, "evidence.hash_intact", "Evidence SHA-256 matches the sealed record."
+        )
+    else:
+        file_check = CheckResult(
+            False,
+            "evidence.hash_mismatch",
+            "The stored file no longer matches the SHA-256 recorded when it was sealed.",
+        )
+    manifest = repository.get_manifest(evidence.id)
+    if manifest is None:
+        manifest_check = CheckResult(
+            False, "manifest.missing", "No manifest was recorded for this item."
+        )
+    else:
+        manifest_check = verify_manifest(manifest["manifest"], manifest["manifest_sha256"])
+        if manifest_check.ok and manifest["manifest"].get("file_sha256") != evidence.sha256:
+            manifest_check = CheckResult(
+                False,
+                "manifest.hash_disagrees",
+                "The manifest and evidence record name different hashes.",
+            )
+
+    checks = [file_check, chunk_check, manifest_check]
+    decisive = next(
+        (c for c in (chunk_check, manifest_check, file_check) if not c.ok), file_check
+    )
+    return VerificationResult(
+        ok=all(c.ok for c in checks),
+        decisive=decisive,
+        checks=checks,
+        calculated_sha256=calculated,
+        manifest_ok=manifest_check.ok,
+        chunks_checked=len(recorded),
+        duration_ms=round((time.perf_counter() - started) * 1000, 2),
+    )
+
+
+def _evidence_in_case(repository: RepositoryDep, case_id: UUID, evidence_id: UUID) -> EvidenceRecord:
+    evidence = repository.get_evidence(evidence_id)
+    if not evidence or evidence.case_id != case_id:
+        raise ApiError(404, ErrorCode.NOT_FOUND, "Evidence not found.")
+    return evidence
+
+
+def _rehash_chunks(
+    evidence: EvidenceRecord, chunks: list[ManifestChunkRecord], file_hasher: Any
+) -> list[ManifestChunkRecord | None]:
+    """Hash each stored chunk file, feeding the whole-file hasher as it goes."""
+    chunk_dir = STORAGE_DIR / evidence.storage_key
+    out: list[ManifestChunkRecord | None] = []
+    for c in sorted(chunks, key=lambda x: x.index):
+        chunk_file = chunk_dir / f"{c.index}.chunk"
+        if not chunk_file.is_file():
+            out.append(None)
+            continue
+        data = chunk_file.read_bytes()
+        file_hasher.update(data)
+        out.append(ManifestChunkRecord(index=c.index, size_bytes=len(data), sha256=sha256_bytes(data)))
+    return out
+
+
+def current_upload_policy(repository: RepositoryDep) -> UploadPolicy:
+    """The admin's newest intake policy, or the engine defaults if none was saved."""
+    config = repository.get_policy_config()
+    if config is None:
+        return UploadPolicy()
+    return UploadPolicy.from_config(
+        config.version, config.max_upload_bytes, config.allowed_extensions
     )
 

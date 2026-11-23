@@ -67,3 +67,50 @@ def verify_custody_chain(events: Iterable[Mapping[str, Any]]) -> tuple[CheckResu
         checked,
     )
 
+
+
+# Case roles that may hold evidence. A viewer can read custody but never hold it.
+CUSTODIAN_CASE_ROLES = frozenset({"analyst"})
+
+
+def validate_transfer(
+    *,
+    evidence_status: str,
+    current_custodian_id: object,
+    requester_id: object,
+    recipient_id: object,
+    recipient_active: bool | None,
+    recipient_case_role: str | None,
+) -> CheckResult:
+    """Decide whether a custody transfer is allowed, naming the rule that decides.
+
+    ``recipient_active`` is None when no such user exists. Checked in this order so
+    the reason given is the most basic one that applies.
+    """
+    if evidence_status != "sealed":
+        return CheckResult(
+            False, "custody.not_sealed", "Only sealed evidence can change custody."
+        )
+    if current_custodian_id != requester_id:
+        return CheckResult(
+            False,
+            "custody.not_custodian",
+            "Only the current custodian can transfer this evidence.",
+        )
+    if recipient_id == requester_id:
+        return CheckResult(
+            False, "custody.self_transfer", "Custody cannot be transferred to its current holder."
+        )
+    if not recipient_active:
+        return CheckResult(
+            False,
+            "custody.recipient_unavailable",
+            "The recipient is not an active user.",
+        )
+    if recipient_case_role not in CUSTODIAN_CASE_ROLES:
+        return CheckResult(
+            False,
+            "custody.recipient_not_custodian",
+            "The recipient must be an analyst on this case to hold its evidence.",
+        )
+    return CheckResult(True, "custody.transfer_allowed", "The transfer meets every custody rule.")

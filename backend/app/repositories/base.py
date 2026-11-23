@@ -15,6 +15,10 @@ class DuplicateRecord(Exception):
     """A unique constraint rejected the write."""
 
 
+class ConcurrentModification(Exception):
+    """The record changed between the caller's check and its write. Reported as 409."""
+
+
 @dataclass(frozen=True)
 class UserRecord:
     id: UUID
@@ -112,6 +116,19 @@ class SealedNoteRecord:
 
 
 @dataclass(frozen=True)
+class PolicyConfigRecord:
+    """One version of the admin-editable intake policy. Versions are append-only."""
+
+    version: int
+    max_upload_bytes: int
+    allowed_extensions: tuple[str, ...]
+    reason: str
+    changed_by: UUID | None
+    changed_by_username: str | None
+    changed_at: datetime
+
+
+@dataclass(frozen=True)
 class AuditEvent:
     occurred_at: datetime
     action: str
@@ -177,7 +194,13 @@ class Repository(Protocol):
 
     def list_evidence_for_case(self, case_id: UUID) -> list[EvidenceRecord]: ...
 
-    def save_chunk(self, evidence_id: UUID, chunk_index: int, size_bytes: int, sha256: str) -> None: ...
+    def save_chunk(
+        self, evidence_id: UUID, chunk_index: int, size_bytes: int, sha256: str
+    ) -> ChunkRecord:
+        """Insert the chunk, or return the one already stored at that index unchanged."""
+        ...
+
+    def get_chunk(self, evidence_id: UUID, chunk_index: int) -> ChunkRecord | None: ...
 
     def list_chunks(self, evidence_id: UUID) -> list[ChunkRecord]: ...
 
@@ -189,7 +212,15 @@ class Repository(Protocol):
         manifest_sha256: str,
         engine_version: str,
         user_id: UUID,
-    ) -> None: ...
+    ) -> CustodyRecord:
+        """Seal the evidence, store its manifest and write the intake custody event.
+
+        All three happen in one transaction. Raises ConcurrentModification if the
+        evidence is no longer 'uploading', so a repeated finalize changes nothing.
+        """
+        ...
+
+    def get_manifest(self, evidence_id: UUID) -> dict[str, Any] | None: ...
 
     def reject_evidence(self, evidence_id: UUID, rule: str, reason: str) -> None: ...
 
@@ -203,7 +234,14 @@ class Repository(Protocol):
         reason: str,
         evidence_sha256: str,
         recorded_by: UUID,
-    ) -> CustodyRecord: ...
+        expected_custodian_id: UUID,
+    ) -> CustodyRecord:
+        """Append a custody event and move the evidence to its new holder.
+
+        Raises ConcurrentModification if the holder is no longer
+        expected_custodian_id, checked under the same lock as the write.
+        """
+        ...
 
     def list_custody_events(self, evidence_id: UUID) -> list[CustodyRecord]: ...
 
@@ -213,6 +251,24 @@ class Repository(Protocol):
     ) -> SealedNoteRecord: ...
 
     def list_sealed_notes(self, evidence_id: UUID) -> list[SealedNoteRecord]: ...
+
+    # Admin policy configuration
+    def get_policy_config(self) -> PolicyConfigRecord | None:
+        """The newest version, or None if the admin has never changed the defaults."""
+        ...
+
+    def list_policy_config(self) -> list[PolicyConfigRecord]: ...
+
+    def append_policy_config(
+        self,
+        max_upload_bytes: int,
+        allowed_extensions: tuple[str, ...],
+        reason: str,
+        changed_by: UUID,
+        expected_version: int,
+    ) -> PolicyConfigRecord:
+        """Add a new version. Raises ConcurrentModification if expected_version is stale."""
+        ...
 
     # Audit
     def append_audit(self, event: AuditEvent) -> dict[str, Any]:

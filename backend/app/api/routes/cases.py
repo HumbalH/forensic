@@ -151,8 +151,17 @@ def add_case_member(
     repository: RepositoryDep,
 ) -> CaseMemberOut:
     target_user = repository.get_user_by_id(body.user_id)
-    if not target_user:
+    if not target_user or not target_user.is_active:
         raise ApiError(404, ErrorCode.NOT_FOUND, "User not found.")
+    if target_user.role == "admin":
+        # Admins already see every case; membership would not change their rights.
+        raise ApiError(422, ErrorCode.VALIDATION_FAILED, "Administrators are not added to cases.")
+    if target_user.role == "viewer" and body.role != "viewer":
+        raise ApiError(
+            422,
+            ErrorCode.VALIDATION_FAILED,
+            "A viewer account can only be a viewer on a case.",
+        )
 
     repository.add_case_member(case_id, body.user_id, body.role, principal.user_id)
     audit.record(

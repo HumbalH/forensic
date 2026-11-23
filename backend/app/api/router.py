@@ -7,6 +7,7 @@ from app.api.routes import (
     audit,
     auth,
     cases,
+    config,
     custody,
     evidence,
     health,
@@ -28,6 +29,7 @@ protected.include_router(custody.router)
 protected.include_router(notes.router)
 protected.include_router(reports.router)
 protected.include_router(users.router)
+protected.include_router(config.router)
 
 api_router = APIRouter(prefix="/api/v1")
 api_router.include_router(public)

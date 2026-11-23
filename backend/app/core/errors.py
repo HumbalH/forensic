@@ -28,9 +28,9 @@ class ErrorCode(StrEnum):
     VALIDATION_FAILED = "VALIDATION_FAILED"
     BAD_REQUEST = "BAD_REQUEST"
     NOT_FOUND = "NOT_FOUND"
+    CONFLICT = "CONFLICT"
     METHOD_NOT_ALLOWED = "METHOD_NOT_ALLOWED"
     PAYLOAD_TOO_LARGE = "PAYLOAD_TOO_LARGE"
-    NOT_IMPLEMENTED = "NOT_IMPLEMENTED"
     SERVICE_UNAVAILABLE = "SERVICE_UNAVAILABLE"
     INTERNAL_ERROR = "INTERNAL_ERROR"
 
@@ -59,8 +59,9 @@ def auth_required() -> ApiError:
     return ApiError(401, ErrorCode.AUTH_REQUIRED, "Sign in to continue.")
 
 
-def not_implemented() -> ApiError:
-    return ApiError(501, ErrorCode.NOT_IMPLEMENTED, "This endpoint is not available yet.")
+def conflict(message: str) -> ApiError:
+    """Another request changed the record first. The client should reload and retry."""
+    return ApiError(409, ErrorCode.CONFLICT, message)
 
 
 def error_body(
@@ -90,6 +91,7 @@ _STATUS_TO_ERROR = {
     403: (ErrorCode.FORBIDDEN, "You do not have access to this resource."),
     404: (ErrorCode.NOT_FOUND, "Not found."),
     405: (ErrorCode.METHOD_NOT_ALLOWED, "That method is not allowed here."),
+    409: (ErrorCode.CONFLICT, "The record was changed by another request."),
     413: (ErrorCode.PAYLOAD_TOO_LARGE, "The request body is too large."),
 }
 

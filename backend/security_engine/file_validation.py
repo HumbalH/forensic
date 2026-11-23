@@ -25,25 +25,70 @@ _SIGNATURES: dict[str, tuple[bytes, ...]] = {
 }
 _TEXT_TYPES = frozenset({"text/plain"})
 
+# Every extension the engine knows how to check. An admin can narrow this list,
+# but never add to it, because each type needs a content check above.
+KNOWN_TYPES: dict[str, str] = {
+    ".pdf": "application/pdf",
+    ".png": "image/png",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".zip": "application/zip",
+    ".pcap": "application/vnd.tcpdump.pcap",
+    ".pcapng": "application/vnd.tcpdump.pcap",
+    ".txt": "text/plain",
+    ".log": "text/plain",
+}
+MAX_UPLOAD_CEILING = 2 * 1024 * 1024 * 1024
+MIN_UPLOAD_LIMIT = 1024
+
 
 @dataclass(frozen=True)
 class UploadPolicy:
-    """What may be uploaded. The extension must map to the declared media type."""
+    """What may be uploaded. The extension must map to the declared media type.
 
-    max_size_bytes: int = 2 * 1024 * 1024 * 1024
-    allowed_types: dict[str, str] = field(
-        default_factory=lambda: {
-            ".pdf": "application/pdf",
-            ".png": "image/png",
-            ".jpg": "image/jpeg",
-            ".jpeg": "image/jpeg",
-            ".zip": "application/zip",
-            ".pcap": "application/vnd.tcpdump.pcap",
-            ".pcapng": "application/vnd.tcpdump.pcap",
-            ".txt": "text/plain",
-            ".log": "text/plain",
-        }
-    )
+    ``version`` is the admin policy_config version this was built from (0 means
+    the built-in defaults), so each intake decision can be traced to its rules.
+    """
+
+    max_size_bytes: int = MAX_UPLOAD_CEILING
+    allowed_types: dict[str, str] = field(default_factory=lambda: dict(KNOWN_TYPES))
+    version: int = 0
+
+    @classmethod
+    def from_config(
+        cls, version: int, max_size_bytes: int, allowed_extensions: tuple[str, ...]
+    ) -> "UploadPolicy":
+        return cls(
+            max_size_bytes=max_size_bytes,
+            allowed_types={
+                ext: KNOWN_TYPES[ext] for ext in allowed_extensions if ext in KNOWN_TYPES
+            },
+            version=version,
+        )
+
+
+def validate_policy_change(max_size_bytes: int, allowed_extensions: list[str]) -> CheckResult:
+    """Check an admin's proposed intake policy before it is stored."""
+    if not MIN_UPLOAD_LIMIT <= max_size_bytes <= MAX_UPLOAD_CEILING:
+        return CheckResult(
+            False,
+            "config.size_out_of_range",
+            f"The upload limit must be between {MIN_UPLOAD_LIMIT} and {MAX_UPLOAD_CEILING} bytes.",
+        )
+    if not allowed_extensions:
+        return CheckResult(
+            False, "config.no_types", "At least one file type must stay allowed."
+        )
+    unknown = sorted(set(allowed_extensions) - KNOWN_TYPES.keys())
+    if unknown:
+        return CheckResult(
+            False,
+            "config.unknown_type",
+            f"No content check exists for {', '.join(unknown)}, so it cannot be allowed.",
+        )
+    if len(set(allowed_extensions)) != len(allowed_extensions):
+        return CheckResult(False, "config.duplicate_type", "A file type is listed twice.")
+    return CheckResult(True, "config.valid", "The proposed intake policy is valid.")
 
 
 def validate_filename(filename: str) -> CheckResult:
@@ -133,3 +178,24 @@ def _validate_text(head: bytes) -> CheckResult:
             False, "file.binary_as_text", "The file was declared as text but is not UTF-8."
         )
     return CheckResult(True, "file.text_ok", "The content is valid UTF-8 text.")
+
+
+def validate_chunk_layout(
+    declared_size: int, chunk_size: int, total_chunks: int, max_chunk_bytes: int
+) -> CheckResult:
+    """Check that the declared chunking can actually add up to the declared size."""
+    if chunk_size > max_chunk_bytes:
+        return CheckResult(
+            False,
+            "upload.chunk_too_large",
+            f"Chunks may be at most {max_chunk_bytes} bytes.",
+        )
+    expected = -(-declared_size // chunk_size)
+    if total_chunks != expected:
+        return CheckResult(
+            False,
+            "upload.chunk_count_mismatch",
+            f"{declared_size} bytes in {chunk_size}-byte chunks is {expected} chunks, "
+            f"not {total_chunks}.",
+        )
+    return CheckResult(True, "upload.layout_ok", "The chunk layout matches the declared size.")

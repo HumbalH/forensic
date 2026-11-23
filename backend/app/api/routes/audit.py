@@ -1,7 +1,7 @@
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends, Query, Request
+from fastapi import APIRouter, Depends, Query, Request, Response
 from pydantic import BaseModel
 
 from app.api.deps import Principal, RepositoryDep, require_permission
@@ -79,4 +79,53 @@ def verify_audit_chain(
     )
     return ChainVerificationOut(
         ok=result.ok, rule=result.rule, reason=result.reason, entries_checked=checked
+    )
+
+
+class AuditExportOut(BaseModel):
+    exported_at: datetime
+    exported_by: str
+    hash_algorithm: str
+    chain_genesis: None
+    verification: ChainVerificationOut
+    entries: list[AuditEntryOut]
+
+
+@router.get("/export")
+def export_audit(
+    principal: AuditReader, request: Request, repository: RepositoryDep
+) -> Response:
+    """The whole log with its verification result, as a downloadable JSON file.
+
+    Each entry carries previous_hash and entry_hash, so anyone holding the file can
+    re-run the chain check offline without trusting this server.
+    """
+    entries = list(repository.iter_audit_chain())
+    result, checked = verify_chain(entries)
+    exported_at = datetime.now(UTC)
+    body = AuditExportOut(
+        exported_at=exported_at,
+        exported_by=principal.username,
+        hash_algorithm="sha256",
+        chain_genesis=None,
+        verification=ChainVerificationOut(
+            ok=result.ok, rule=result.rule, reason=result.reason, entries_checked=checked
+        ),
+        entries=[AuditEntryOut(**row) for row in entries],
+    )
+    audit.record(
+        repository,
+        request,
+        action="audit.export",
+        outcome="success" if result.ok else "failure",
+        actor_user_id=principal.user_id,
+        actor_role=principal.role,
+        rule=result.rule,
+        details={"entries_exported": checked},
+    )
+    filename = f"forensicvault-audit-{exported_at.strftime('%Y%m%dT%H%M%SZ')}.json"
+    return Response(
+        content=body.model_dump_json(indent=2),
+        media_type="application/json",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
     )
