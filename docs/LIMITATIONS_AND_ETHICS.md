@@ -8,7 +8,9 @@
 
 **Storage is not encrypted.** Evidence chunks are written to `backend/evidence_storage` in the clear. On a shared or portable machine, full-disk encryption is required. Tampering with these files is detected; reading them is not prevented.
 
-**Single node.** The login rate limiter lives in process memory. It resets on restart, is not shared between worker processes, and, because every request arrives through the Next.js proxy from the same address, it limits per username rather than per client.
+**Single node.** The login rate limiter and the per-action limits live in process memory. They reset on restart and are not shared between worker processes, so with several workers each one allows the full budget. Because every request arrives through the Next.js proxy from the same address, the login limiter limits per username rather than per client.
+
+**Severity is advice, not a finding.** Severity and recommended action come from a fixed table keyed by rule name. They say how serious that kind of result usually is and what to do first; they don't replace an investigator's judgement about a particular item.
 
 **Sessions.** A session lasts a fixed time after login (60 minutes by default) with no idle timeout, and a user cannot see or end their other sessions.
 

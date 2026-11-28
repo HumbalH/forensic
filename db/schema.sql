@@ -223,6 +223,41 @@ create table policy_config (
 );
 
 -- ---------------------------------------------------------------------------
+-- Verification history (FR-3, FR-7)
+-- ---------------------------------------------------------------------------
+
+-- Every verify run is kept, so results can be compared over time. The audit log
+-- also records each run in its hash chain; this table is the per-item history.
+create table verification_results (
+    id                  uuid primary key default gen_random_uuid(),
+    evidence_id         uuid not null references evidence (id) on delete restrict,
+    verified_by         uuid not null references users (id) on delete restrict,
+    verified_at         timestamptz not null default now(),
+    ok                  boolean not null,
+    -- The decisive rule and its fixed assessment (security_engine/assessment.py).
+    rule                text not null,
+    reason              text not null,
+    severity            text not null,
+    confidence          text not null,
+    recommended_action  text not null,
+    recorded_sha256     char(64) not null,
+    -- Empty when part of the file was missing and no whole-file hash could be made.
+    calculated_sha256   text not null,
+    checks              jsonb not null,
+    chunks_checked      integer not null,
+    duration_ms         double precision not null,
+    engine_version      text not null,
+    constraint verification_severity_known check (severity in ('none', 'low', 'medium', 'high', 'critical')),
+    constraint verification_confidence_known check (confidence in ('certain', 'high', 'low')),
+    constraint verification_recorded_hex check (recorded_sha256 ~ '^[0-9a-f]{64}$'),
+    constraint verification_calculated_hex check (calculated_sha256 = '' or calculated_sha256 ~ '^[0-9a-f]{64}$'),
+    constraint verification_checks_array check (jsonb_typeof(checks) = 'array'),
+    constraint verification_chunks_nonnegative check (chunks_checked >= 0),
+    constraint verification_duration_nonnegative check (duration_ms >= 0)
+);
+create index verification_results_evidence_idx on verification_results (evidence_id, verified_at desc);
+
+-- ---------------------------------------------------------------------------
 -- Append-only audit log (FR-6)
 -- ---------------------------------------------------------------------------
 
@@ -292,6 +327,11 @@ create trigger policy_config_no_change before update or delete on policy_config
 create trigger policy_config_no_truncate before truncate on policy_config
     for each statement execute function reject_mutation();
 
+create trigger verification_results_no_change before update or delete on verification_results
+    for each row execute function reject_mutation();
+create trigger verification_results_no_truncate before truncate on verification_results
+    for each statement execute function reject_mutation();
+
 create trigger sealed_notes_no_change before update or delete on sealed_notes
     for each row execute function reject_mutation();
 create trigger sealed_notes_no_truncate before truncate on sealed_notes
@@ -349,6 +389,7 @@ alter table custody_events     enable row level security;
 alter table sealed_notes       enable row level security;
 alter table audit_log          enable row level security;
 alter table policy_config      enable row level security;
+alter table verification_results enable row level security;
 
 revoke all on schema forensicvault from public;
 
@@ -381,7 +422,7 @@ grant select, insert, update on users, sessions, cases, case_members, evidence
     to forensicvault_app;
 grant delete on case_members to forensicvault_app;
 grant select, insert on evidence_chunks, evidence_manifests, custody_events, sealed_notes, audit_log,
-    policy_config to forensicvault_app;
+    policy_config, verification_results to forensicvault_app;
 
 -- RLS applies to this role, so it needs an explicit policy per table. The API
 -- does row-level authorization itself; this only lets its role through.
@@ -396,5 +437,6 @@ create policy app_all on custody_events     to forensicvault_app using (true) wi
 create policy app_all on sealed_notes       to forensicvault_app using (true) with check (true);
 create policy app_all on audit_log          to forensicvault_app using (true) with check (true);
 create policy app_all on policy_config      to forensicvault_app using (true) with check (true);
+create policy app_all on verification_results to forensicvault_app using (true) with check (true);
 
 commit;

@@ -1,10 +1,10 @@
 # Test plan and results
 
-Three layers of tests, from fastest to most realistic. The proposal's acceptance bar is 80% of automated tests passing with no open critical authorisation, injection, secret-exposure or unsafe-file-handling defects. Current state: 289 of 289 automated tests pass and 9 of 9 evaluation cases pass.
+Three layers of tests, from fastest to most realistic. The proposal's acceptance bar is 80% of automated tests passing with no open critical authorisation, injection, secret-exposure or unsafe-file-handling defects. Current state: 328 of 328 automated tests pass and 11 of 11 evaluation cases pass.
 
 ## 1. Unit and API tests (no database)
 
-`cd backend && pytest` runs 268 tests in about 12 seconds against an in-memory repository (`tests/fakes.py`) that implements the same interface as the Postgres one.
+`cd backend && pytest` runs 303 tests in about 25 seconds against an in-memory repository (`tests/fakes.py`) that implements the same interface as the Postgres one.
 
 | File | What it covers |
 | --- | --- |
@@ -14,6 +14,8 @@ Three layers of tests, from fastest to most realistic. The proposal's acceptance
 | `test_hashing_and_manifest.py`, `test_file_validation.py`, `test_engine_rules.py` | SHA-256, manifests, chunk verification, filename and signature checks, chunk layout, transfer rules, policy-change rules |
 | `test_audit_chain.py`, `test_audit_routes.py`, `test_custody_and_notes.py` | Hash chains detect edits, deletions and reordering |
 | `test_engine_isolation.py` | `security_engine` imports nothing from the web or database layers |
+| `test_assessment_and_history.py` | Every failure rule has a fixed severity, confidence and action; tampered bytes are critical and certain; unknown rules are flagged, not passed; verify saves its result; history keeps every run for comparison; viewers can read it; reports carry severity and action |
+| `test_rate_limits.py` | Per-user, per-action sliding window; 429 with `Retry-After`; one audit entry per burst; one user's burst doesn't block another; denied requests don't spend the budget; every limited action is wired to a route; overrides validated at startup; bounded memory |
 | `test_workflow.py` | End-to-end through the API: intake, tamper detection, repeated and conflicting submissions, valid and invalid transfers, racing transfer, policy change traceability, report verdicts, HTML escaping, PDF, audit export |
 
 ## 2. Database tests (real PostgreSQL)
@@ -22,7 +24,7 @@ Three layers of tests, from fastest to most realistic. The proposal's acceptance
 TEST_DATABASE_ADMIN_URL=postgresql://postgres:local_dev_only@127.0.0.1:5433/postgres pytest
 ```
 
-Adds 21 tests that create a throwaway database from `db/schema.sql` and connect with the same limited role the API uses. They cover the grants, append-only triggers, injection strings stored as data, superuser tampering being caught, and real thread races: 8 concurrent audit writers, 6 concurrent finalizes, 6 concurrent custody transfers.
+Adds 25 tests that create a throwaway database from `db/schema.sql` and connect with the same limited role the API uses. They cover the grants, append-only triggers, injection strings stored as data, superuser tampering being caught, and real thread races: 8 concurrent audit writers, 6 concurrent finalizes, 6 concurrent custody transfers. They also check that verification history comes back in order and that the database refuses an unknown severity.
 
 `db/check_schema.sql` checks the schema constraints and triggers directly in SQL.
 
@@ -40,9 +42,11 @@ Adds 21 tests that create a throwaway database from `db/schema.sql` and connect 
 | T6 Audit export | `GET /audit/export`, then re-hash every entry in the runner without server code; JSON and PDF report | Both chain checks agree; every action of the run is present; no password appears; report hash recomputes | PASS |
 | T-config | Admin removes `.pcap` from the policy, analyst submits a pcap, admin restores, analyst resubmits | Rejected with `file.type_not_allowed` citing the new policy version; accepted after restore; both changes audited | PASS |
 | T-final | Malformed JSON, unexpected field, path traversal, RTL-override name, PNG declared as PDF, 9 MB chunk, 2 MB JSON, repeated chunk, conflicting chunk, double finalize, missing CSRF, wrong password, API restart | Stable error codes, nothing internal exposed, repeats idempotent or 409, sessions and chains survive restart | PASS |
+| T-history | The T5 and T1 verifications of one item, read back from its history as analyst and viewer | Six runs newest first (clean, four tampers, clean), each tamper critical with an action; list shows the latest assessment | PASS |
+| T-rate | analyst2 exports reports in a tight loop; then another analyst exports | 429 `RATE_LIMITED` with `Retry-After` after 30; still refused; one `rate_limit.exceeded` audit entry; other user unaffected | PASS |
 | M-1 Measurement | 9 adverse inputs, 4 clean samples verified 10 times each | All adverse caught, no false positives | PASS: 9/9 detected, 0/40 false positives |
 
-Latency from the last run: verification takes 9.0 ms on average on the server (p95 10.9 ms) and 32 ms as an HTTP round trip (p95 36 ms), for 67-byte to 320-byte samples on an Intel Mac laptop with Postgres in Docker. Exact numbers vary per run and are written to `RESULTS.md` each time.
+Latency from the last run: verification takes 6.6 ms on average on the server (p95 8.5 ms) and 43 ms as an HTTP round trip (p95 50 ms), for 67-byte to 320-byte samples on a Linux laptop with Postgres in Docker. Exact numbers vary per run and are written to `RESULTS.md` each time.
 
 ### Running it
 

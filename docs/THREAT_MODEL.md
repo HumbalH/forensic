@@ -46,6 +46,8 @@ Each row names the test that shows the mitigation works. `W:` is `backend/tests/
 | T-13 | Denial of service | Huge request bodies or chunk counts exhaust memory or disk | 1 MB JSON limit and 8 MB chunk limit enforced before parsing; chunk layout must add up to the declared size; total size capped by the admin policy | `tests/test_errors.py`; E: T-final (413 for both) |
 | T-14 | Tampering | The intake policy is changed quietly to admit a dangerous type, then changed back | Policy is append-only and versioned; only types with a content check can be enabled; each change is audited with before/after values and a reason; each intake decision records the policy version it used | W: `test_admin_policy_change_applies_and_is_traceable`, `test_policy_cannot_allow_a_type_without_a_content_check`; E: T-config |
 | T-15 | Injection | SQL injection through any field | Every query is parameterised; usernames, filenames and reasons containing SQL are stored as data | P: `test_injection_strings_are_just_data` |
+| T-16 | Denial of service / repudiation | A stolen session or a runaway script hammers sensitive actions (exports, verifies, transfers, account creation) to exfiltrate reports, load the server or bury real events in the audit log | Per-user sliding one-minute limit on each sensitive action, checked after the role check; `429 RATE_LIMITED` with `Retry-After`; the first refusal of a burst is audited once as `rate_limit.exceeded`, so the burst is visible without flooding the chain; one user's burst doesn't block anyone else | `tests/test_rate_limits.py` (`test_sensitive_action_returns_429_with_retry_after_and_logs_once`, `test_one_users_burst_does_not_block_another`, `test_denied_requests_get_403_and_do_not_spend_the_budget`); E: T-rate |
+| T-17 | Repudiation | A failed verification is later re-run until it passes, and the earlier failure is lost | Every verify is saved in the append-only `verification_results` table (same triggers and grants as the other history tables) and audited with its severity; the dashboard compares any two runs | W: `test_history_keeps_both_results_for_comparison`; P: `test_verification_history_is_kept_in_order`; E: T-history |
 
 ## Accepted risks
 
@@ -53,4 +55,4 @@ These are known and documented in [LIMITATIONS_AND_ETHICS.md](LIMITATIONS_AND_ET
 
 - A database superuser can rewrite a whole chain consistently from the first edited entry onwards. Detecting that needs the chain head to be anchored somewhere outside the database (printed, emailed or timestamped), which this version does not do.
 - Evidence bytes are stored unencrypted on disk. Disk encryption is left to the host.
-- The login rate limiter is in memory and per process.
+- The login and per-action rate limiters are in memory and per process.

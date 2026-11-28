@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Annotated, Any
 from uuid import UUID, uuid4
 
-from fastapi import APIRouter, Depends, Path as FastAPIPath, Request
+from fastapi import APIRouter, Depends, Path as FastAPIPath, Query, Request
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
 from app.api.deps import (
@@ -20,9 +20,16 @@ from app.api.deps import (
     require_case_permission,
 )
 from app.core.errors import ApiError, ErrorCode, conflict
-from app.repositories.base import ChunkRecord, ConcurrentModification, EvidenceRecord
+from app.repositories.base import (
+    ChunkRecord,
+    ConcurrentModification,
+    EvidenceRecord,
+    NewVerification,
+    VerificationRecord,
+)
 from app.services import audit
 from security_engine import ENGINE_VERSION
+from security_engine.assessment import assess, assess_evidence
 from security_engine.file_validation import (
     UploadPolicy,
     validate_chunk_layout,
@@ -58,6 +65,26 @@ class EvidenceCreateRequest(BaseModel):
     total_chunks: Annotated[int, Field(gt=0)]
 
 
+class AssessmentOut(BaseModel):
+    """How serious a result is and what to do about it, from security_engine/assessment.py."""
+
+    rule: str
+    severity: str
+    confidence: str
+    recommended_action: str
+    # "verification" when the latest verify decided it, otherwise "status".
+    basis: str
+
+
+class VerificationSummary(BaseModel):
+    id: UUID
+    ok: bool
+    rule: str
+    severity: str
+    verified_at: datetime
+    verified_by_username: str
+
+
 class EvidenceOut(BaseModel):
     id: UUID
     case_id: UUID
@@ -74,6 +101,8 @@ class EvidenceOut(BaseModel):
     sealed_at: datetime | None
     rejection_rule: str | None = None
     rejection_reason: str | None = None
+    assessment: AssessmentOut | None = None
+    last_verification: VerificationSummary | None = None
 
 
 class ChunkUploadOut(BaseModel):
@@ -109,9 +138,36 @@ class VerificationOut(BaseModel):
     checks: list[VerificationCheck]
     engine_version: str
     duration_ms: float
+    # Saved with every run, so the result can be found again in the history.
+    id: UUID | None = None
+    verified_at: datetime | None = None
+    verified_by_username: str | None = None
+    severity: str = "none"
+    confidence: str = "certain"
+    recommended_action: str = ""
 
 
-def _evidence_out(e: EvidenceRecord) -> EvidenceOut:
+class VerificationHistoryItem(BaseModel):
+    id: UUID
+    evidence_id: UUID
+    verified_at: datetime
+    verified_by_username: str
+    ok: bool
+    rule: str
+    reason: str
+    severity: str
+    confidence: str
+    recommended_action: str
+    recorded_sha256: str
+    calculated_sha256: str
+    checks: list[VerificationCheck]
+    chunks_checked: int
+    duration_ms: float
+    engine_version: str
+
+
+def _evidence_out(e: EvidenceRecord, latest: VerificationRecord | None = None) -> EvidenceOut:
+    current = assess_evidence(e.status, e.rejection_rule, latest.rule if latest else None)
     return EvidenceOut(
         id=e.id,
         case_id=e.case_id,
@@ -128,6 +184,46 @@ def _evidence_out(e: EvidenceRecord) -> EvidenceOut:
         sealed_at=e.sealed_at,
         rejection_rule=e.rejection_rule,
         rejection_reason=e.rejection_reason,
+        assessment=AssessmentOut(
+            rule=current.rule,
+            severity=current.severity.value,
+            confidence=current.confidence.value,
+            recommended_action=current.recommended_action,
+            basis="verification" if latest and e.status == "sealed" else "status",
+        ),
+        last_verification=(
+            VerificationSummary(
+                id=latest.id,
+                ok=latest.ok,
+                rule=latest.rule,
+                severity=latest.severity,
+                verified_at=latest.verified_at,
+                verified_by_username=latest.verified_by_username,
+            )
+            if latest
+            else None
+        ),
+    )
+
+
+def _history_item(v: VerificationRecord) -> VerificationHistoryItem:
+    return VerificationHistoryItem(
+        id=v.id,
+        evidence_id=v.evidence_id,
+        verified_at=v.verified_at,
+        verified_by_username=v.verified_by_username,
+        ok=v.ok,
+        rule=v.rule,
+        reason=v.reason,
+        severity=v.severity,
+        confidence=v.confidence,
+        recommended_action=v.recommended_action,
+        recorded_sha256=v.recorded_sha256,
+        calculated_sha256=v.calculated_sha256,
+        checks=[VerificationCheck(**c) for c in v.checks],
+        chunks_checked=v.chunks_checked,
+        duration_ms=v.duration_ms,
+        engine_version=v.engine_version,
     )
 
 
@@ -138,7 +234,21 @@ def list_evidence(
     repository: RepositoryDep,
 ) -> list[EvidenceOut]:
     items = repository.list_evidence_for_case(case_id)
-    return [_evidence_out(e) for e in items]
+    latest = repository.latest_verifications_for_case(case_id)
+    return [_evidence_out(e, latest.get(e.id)) for e in items]
+
+
+@router.get("/cases/{case_id}/evidence/{evidence_id}/verifications")
+def list_verifications(
+    case_id: UUID,
+    evidence_id: UUID,
+    principal: Annotated[Principal, Depends(require_case_permission(P.EVIDENCE_READ))],
+    repository: RepositoryDep,
+    limit: Annotated[int, Query(ge=1, le=200)] = 50,
+) -> list[VerificationHistoryItem]:
+    """Every saved verification of one item, newest first, so results can be compared."""
+    _evidence_in_case(repository, case_id, evidence_id)
+    return [_history_item(v) for v in repository.list_verifications(evidence_id, limit)]
 
 
 @router.post("/cases/{case_id}/evidence", status_code=201)
@@ -146,7 +256,7 @@ def start_upload(
     case_id: UUID,
     body: EvidenceCreateRequest,
     request: Request,
-    principal: Annotated[Principal, Depends(require_case_permission(P.EVIDENCE_UPLOAD))],
+    principal: Annotated[Principal, Depends(require_case_permission(P.EVIDENCE_UPLOAD, rate_limit="evidence.intake"))],
     repository: RepositoryDep,
     settings: SettingsDep,
 ) -> EvidenceOut:
@@ -222,7 +332,7 @@ async def upload_chunk(
     evidence_id: UUID,
     chunk_index: ChunkIndex,
     request: Request,
-    principal: Annotated[Principal, Depends(require_case_permission(P.EVIDENCE_UPLOAD))],
+    principal: Annotated[Principal, Depends(require_case_permission(P.EVIDENCE_UPLOAD, rate_limit="evidence.chunk"))],
     repository: RepositoryDep,
     settings: SettingsDep,
 ) -> ChunkUploadOut:
@@ -322,7 +432,7 @@ def finalize_upload(
     case_id: UUID,
     evidence_id: UUID,
     request: Request,
-    principal: Annotated[Principal, Depends(require_case_permission(P.EVIDENCE_UPLOAD))],
+    principal: Annotated[Principal, Depends(require_case_permission(P.EVIDENCE_UPLOAD, rate_limit="evidence.finalize"))],
     repository: RepositoryDep,
 ) -> FinalizeOut:
     evidence = _evidence_in_case(repository, case_id, evidence_id)
@@ -421,7 +531,7 @@ def verify_evidence(
     case_id: UUID,
     evidence_id: UUID,
     request: Request,
-    principal: Annotated[Principal, Depends(require_case_permission(P.EVIDENCE_VERIFY))],
+    principal: Annotated[Principal, Depends(require_case_permission(P.EVIDENCE_VERIFY, rate_limit="evidence.verify"))],
     repository: RepositoryDep,
 ) -> VerificationOut:
     evidence = _evidence_in_case(repository, case_id, evidence_id)
@@ -431,6 +541,25 @@ def verify_evidence(
     result = run_verification(repository, evidence)
     ok, decisive, checks = result.ok, result.decisive, result.checks
     calculated, duration_ms = result.calculated_sha256, result.duration_ms
+    assessment = assess(decisive.rule)
+    saved = repository.record_verification(
+        NewVerification(
+            evidence_id=evidence_id,
+            verified_by=principal.user_id,
+            ok=ok,
+            rule=decisive.rule,
+            reason=decisive.reason,
+            severity=assessment.severity.value,
+            confidence=assessment.confidence.value,
+            recommended_action=assessment.recommended_action,
+            recorded_sha256=evidence.sha256,
+            calculated_sha256=calculated,
+            checks=[{"ok": c.ok, "rule": c.rule, "reason": c.reason} for c in checks],
+            chunks_checked=result.chunks_checked,
+            duration_ms=duration_ms,
+            engine_version=ENGINE_VERSION,
+        )
+    )
 
     audit.record(
         repository,
@@ -447,6 +576,8 @@ def verify_evidence(
             "calculated": calculated,
             "checks": {c.rule: c.ok for c in checks},
             "duration_ms": duration_ms,
+            "severity": assessment.severity.value,
+            "verification_id": str(saved.id),
         },
     )
 
@@ -461,6 +592,12 @@ def verify_evidence(
         checks=[VerificationCheck(ok=c.ok, rule=c.rule, reason=c.reason) for c in checks],
         engine_version=ENGINE_VERSION,
         duration_ms=duration_ms,
+        id=saved.id,
+        verified_at=saved.verified_at,
+        verified_by_username=saved.verified_by_username,
+        severity=assessment.severity.value,
+        confidence=assessment.confidence.value,
+        recommended_action=assessment.recommended_action,
     )
 
 

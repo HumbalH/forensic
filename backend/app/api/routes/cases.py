@@ -60,7 +60,7 @@ class CaseMemberAddRequest(BaseModel):
 def create_case(
     body: CaseCreateRequest,
     request: Request,
-    principal: Annotated[Principal, Depends(require_permission(P.CASE_CREATE))],
+    principal: Annotated[Principal, Depends(require_permission(P.CASE_CREATE, rate_limit="case.create"))],
     repository: RepositoryDep,
 ) -> CaseOut:
     try:
@@ -147,7 +147,7 @@ def add_case_member(
     case_id: UUID,
     body: CaseMemberAddRequest,
     request: Request,
-    principal: Annotated[Principal, Depends(require_case_permission(P.CASE_CREATE))],
+    principal: Annotated[Principal, Depends(require_case_permission(P.CASE_CREATE, rate_limit="case.member_add"))],
     repository: RepositoryDep,
 ) -> CaseMemberOut:
     target_user = repository.get_user_by_id(body.user_id)

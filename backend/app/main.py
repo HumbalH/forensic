@@ -9,7 +9,7 @@ from app.core.errors import register_error_handlers
 from app.core.http import BodyLimitMiddleware, RequestContextMiddleware
 from app.repositories.base import Repository
 from app.repositories.postgres import PostgresRepository
-from security_engine.rate_limit import FailureLimiter
+from security_engine.rate_limit import ActionRateLimiter, FailureLimiter
 
 
 def create_app(settings: Settings | None = None, repository: Repository | None = None) -> FastAPI:
@@ -41,6 +41,7 @@ def create_app(settings: Settings | None = None, repository: Repository | None =
     app.state.login_limiter = FailureLimiter(
         settings.login_max_failures, settings.login_window_seconds
     )
+    app.state.action_limiter = ActionRateLimiter(settings.resolved_action_limits())
 
     register_error_handlers(app)
     # The last one added runs first, so request IDs exist before the body limit runs.

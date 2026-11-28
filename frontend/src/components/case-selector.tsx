@@ -57,7 +57,7 @@ export function CaseSelector({
               Active Investigation Cases
             </h2>
           </div>
-          <p className="mt-0.5 text-xs text-zinc-500 dark:text-zinc-400">
+          <p className="mt-0.5 text-xs text-zinc-600 dark:text-zinc-400">
             Cryptographically sealed containers for digital evidence and custody tracking.
           </p>
         </div>
@@ -80,34 +80,40 @@ export function CaseSelector({
         >
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div>
-              <label className="block text-xs font-medium text-zinc-700 dark:text-zinc-300">
+              <label htmlFor="new-case-number" className="block text-xs font-medium text-zinc-700 dark:text-zinc-300">
                 Case Identifier (e.g. CASE-2026-X45)
               </label>
               <input
+                id="new-case-number"
                 type="text"
                 value={caseNumber}
                 onChange={(e) => setCaseNumber(e.target.value)}
                 placeholder="CASE-2026-001"
                 required
-                className="mt-1 w-full rounded-md border border-zinc-300 bg-white px-3 py-1.5 text-sm outline-none focus:border-zinc-900 focus:ring-1 focus:ring-zinc-900 dark:border-zinc-700 dark:bg-zinc-900 dark:focus:border-zinc-300 dark:focus:ring-zinc-300"
+                className="mt-1 w-full rounded-md border border-zinc-300 bg-white px-3 py-1.5 text-sm focus:border-zinc-900 focus:ring-1 focus:ring-zinc-900 dark:border-zinc-700 dark:bg-zinc-900 dark:focus:border-zinc-300 dark:focus:ring-zinc-300"
               />
             </div>
             <div>
-              <label className="block text-xs font-medium text-zinc-700 dark:text-zinc-300">
+              <label htmlFor="new-case-title" className="block text-xs font-medium text-zinc-700 dark:text-zinc-300">
                 Case Title / Brief
               </label>
               <input
+                id="new-case-title"
                 type="text"
                 value={title}
                 onChange={(e) => setTitle(e.target.value)}
                 placeholder="Operation CyberTrace Evidence"
                 required
-                className="mt-1 w-full rounded-md border border-zinc-300 bg-white px-3 py-1.5 text-sm outline-none focus:border-zinc-900 focus:ring-1 focus:ring-zinc-900 dark:border-zinc-700 dark:bg-zinc-900 dark:focus:border-zinc-300 dark:focus:ring-zinc-300"
+                className="mt-1 w-full rounded-md border border-zinc-300 bg-white px-3 py-1.5 text-sm focus:border-zinc-900 focus:ring-1 focus:ring-zinc-900 dark:border-zinc-700 dark:bg-zinc-900 dark:focus:border-zinc-300 dark:focus:ring-zinc-300"
               />
             </div>
           </div>
 
-          {error && <p className="mt-2 text-xs text-red-600 dark:text-red-400">{error}</p>}
+          {error && (
+            <p role="alert" className="mt-2 text-xs text-red-700 dark:text-red-400">
+              {error}
+            </p>
+          )}
 
           <div className="mt-3 flex justify-end gap-2">
             <button
@@ -123,7 +129,7 @@ export function CaseSelector({
 
       <div className="mt-4 flex flex-wrap gap-2">
         {cases.length === 0 ? (
-          <p className="text-xs text-zinc-500 italic">No cases found for your account.</p>
+          <p className="text-xs text-zinc-600 dark:text-zinc-400 italic">No cases found for your account.</p>
         ) : (
           cases.map((c) => {
             const isSelected = c.id === selectedCaseId;
@@ -142,7 +148,7 @@ export function CaseSelector({
                   <div className="font-mono font-bold tracking-tight text-zinc-900 dark:text-zinc-100">
                     {c.case_number}
                   </div>
-                  <div className="line-clamp-1 max-w-[200px] text-zinc-500 dark:text-zinc-400">
+                  <div className="line-clamp-1 max-w-[200px] text-zinc-600 dark:text-zinc-400">
                     {c.title}
                   </div>
                 </div>

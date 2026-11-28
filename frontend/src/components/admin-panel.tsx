@@ -23,7 +23,7 @@ type Props = {
 const CARD =
   "rounded-xl border border-zinc-200/80 bg-white/50 p-5 shadow-sm dark:border-zinc-800/80 dark:bg-zinc-900/50";
 const INPUT =
-  "mt-1 w-full rounded border border-zinc-300 bg-white p-1.5 text-xs outline-none focus:border-zinc-900 dark:border-zinc-700 dark:bg-zinc-900 dark:focus:border-zinc-300";
+  "mt-1 w-full rounded border border-zinc-300 bg-white p-1.5 text-xs focus:border-zinc-900 dark:border-zinc-700 dark:bg-zinc-900 dark:focus:border-zinc-300";
 const PRIMARY =
   "rounded bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-500 disabled:opacity-50";
 const LABEL = "block text-xs font-medium text-zinc-700 dark:text-zinc-300";
@@ -118,17 +118,21 @@ function UsersSection({
       <h3 id="users-heading" className="text-sm font-semibold">
         User accounts
       </h3>
-      <p className="mt-0.5 text-xs text-zinc-500">
+      <p className="mt-0.5 text-xs text-zinc-600 dark:text-zinc-400">
         Passwords need at least 12 characters and are stored as Argon2id hashes, never in
         the audit log.
       </p>
 
-      {error && <p className="mt-2 text-xs text-red-600">{error}</p>}
+      {error && (
+        <p role="alert" className="mt-2 text-xs text-red-700 dark:text-red-400">
+          {error}
+        </p>
+      )}
       <table className="mt-3 w-full text-left text-xs">
-        <thead className="text-zinc-500">
+        <thead className="text-zinc-600 dark:text-zinc-400">
           <tr>
-            <th className="py-1 font-medium">Username</th>
-            <th className="py-1 font-medium">Role</th>
+            <th scope="col" className="py-1 font-medium">Username</th>
+            <th scope="col" className="py-1 font-medium">Role</th>
           </tr>
         </thead>
         <tbody className="divide-y divide-zinc-100 dark:divide-zinc-800">
@@ -188,7 +192,7 @@ function UsersSection({
         </div>
         <div className="flex items-center justify-between sm:col-span-3">
           <span className="text-xs" role="status">
-            {formError && <span className="text-red-600">{formError}</span>}
+            {formError && <span className="text-red-700 dark:text-red-400">{formError}</span>}
             {notice && <span className="text-emerald-700 dark:text-emerald-400">{notice}</span>}
           </span>
           <button type="submit" disabled={busy} className={PRIMARY}>
@@ -247,7 +251,7 @@ function MembershipSection({
       <h3 id="members-heading" className="text-sm font-semibold">
         Case membership
       </h3>
-      <p className="mt-0.5 text-xs text-zinc-500">
+      <p className="mt-0.5 text-xs text-zinc-600 dark:text-zinc-400">
         Analysts and viewers only see cases they belong to. A viewer account can only be a viewer.
       </p>
       <form onSubmit={handleSubmit} className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-3">
@@ -311,7 +315,7 @@ function MembershipSection({
         </div>
         <div className="flex items-center justify-between sm:col-span-3">
           <span className="text-xs" role="status">
-            {error && <span className="text-red-600">{error}</span>}
+            {error && <span className="text-red-700 dark:text-red-400">{error}</span>}
             {notice && <span className="text-emerald-700 dark:text-emerald-400">{notice}</span>}
           </span>
           <button type="submit" disabled={busy || !chosenUser || !chosenCase} className={PRIMARY}>
@@ -396,7 +400,7 @@ function PolicySection({ csrfToken }: { csrfToken: string }) {
       <h3 id="policy-heading" className="text-sm font-semibold">
         Intake policy
       </h3>
-      <p className="mt-0.5 text-xs text-zinc-500">
+      <p className="mt-0.5 text-xs text-zinc-600 dark:text-zinc-400">
         Every upload records the policy version that accepted or rejected it. Types can only be
         chosen from those the engine has a content check for.
       </p>
@@ -462,7 +466,7 @@ function PolicySection({ csrfToken }: { csrfToken: string }) {
         </div>
         <div className="flex items-center justify-between">
           <span className="text-xs" role="status">
-            {error && <span className="text-red-600">{error}</span>}
+            {error && <span className="text-red-700 dark:text-red-400">{error}</span>}
             {notice && <span className="text-emerald-700 dark:text-emerald-400">{notice}</span>}
           </span>
           <button type="submit" disabled={busy || !config || allowed.length === 0} className={PRIMARY}>
@@ -471,25 +475,25 @@ function PolicySection({ csrfToken }: { csrfToken: string }) {
         </div>
       </form>
 
-      <h4 className="mt-6 text-xs font-semibold uppercase tracking-wider text-zinc-500">
+      <h4 className="mt-6 text-xs font-semibold uppercase tracking-wider text-zinc-600 dark:text-zinc-400">
         Version history
       </h4>
       {history.length === 0 ? (
-        <p className="mt-2 text-xs text-zinc-500">No changes yet. The built-in defaults apply.</p>
+        <p className="mt-2 text-xs text-zinc-600 dark:text-zinc-400">No changes yet. The built-in defaults apply.</p>
       ) : (
         <ol className="mt-2 space-y-2">
           {history.map((v) => (
             <li key={v.version} className="rounded border border-zinc-200 p-2 text-xs dark:border-zinc-800">
               <div className="flex justify-between">
                 <span className="font-mono font-semibold">v{v.version}</span>
-                <span className="text-zinc-500">
+                <span className="text-zinc-600 dark:text-zinc-400">
                   {v.changed_by} · {new Date(v.changed_at).toLocaleString()}
                 </span>
               </div>
               <div className="mt-1 text-zinc-700 dark:text-zinc-300">
                 {formatBytes(v.max_upload_bytes)} · {v.allowed_extensions.join(" ")}
               </div>
-              <div className="mt-0.5 italic text-zinc-500">{v.reason}</div>
+              <div className="mt-0.5 italic text-zinc-600 dark:text-zinc-400">{v.reason}</div>
             </li>
           ))}
         </ol>

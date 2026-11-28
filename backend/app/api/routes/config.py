@@ -21,6 +21,9 @@ from security_engine.policy import Permission as P
 router = APIRouter(prefix="/admin/config", tags=["config"])
 
 ConfigAdmin = Annotated[Principal, Depends(require_permission(P.CONFIG_MANAGE))]
+ConfigChanger = Annotated[
+    Principal, Depends(require_permission(P.CONFIG_MANAGE, rate_limit="config.change"))
+]
 Extension = Annotated[str, StringConstraints(pattern=r"^\.[a-z0-9]{1,10}$")]
 
 
@@ -90,7 +93,7 @@ def config_history(principal: ConfigAdmin, repository: RepositoryDep) -> list[Po
 def update_config(
     body: PolicyUpdateRequest,
     request: Request,
-    principal: ConfigAdmin,
+    principal: ConfigChanger,
     repository: RepositoryDep,
 ) -> PolicyOut:
     before = _out(repository, repository.get_policy_config())

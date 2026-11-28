@@ -15,6 +15,7 @@ from fastapi import APIRouter, Depends, Query, Request, Response
 
 from app.api.deps import Principal, RepositoryDep, require_case_permission
 from app.api.routes.evidence import run_verification
+from security_engine.assessment import assess
 from app.core.errors import ApiError, ErrorCode
 from app.repositories.base import Repository
 from app.services import audit
@@ -116,6 +117,7 @@ def build_report(repository: Repository, case_id: UUID, principal: Principal) ->
             ("sealed_notes", {"ok": notes_check.ok, "rule": notes_check.rule, "reason": notes_check.reason}),
         ):
             if check["ok"] is False:
+                finding_assessment = assess(check["rule"])
                 findings.append(
                     {
                         "evidence_id": str(ev.id),
@@ -123,6 +125,8 @@ def build_report(repository: Repository, case_id: UUID, principal: Principal) ->
                         "area": label,
                         "rule": check["rule"],
                         "reason": check["reason"],
+                        "severity": finding_assessment.severity.value,
+                        "recommended_action": finding_assessment.recommended_action,
                     }
                 )
 
@@ -208,7 +212,7 @@ def build_report(repository: Repository, case_id: UUID, principal: Principal) ->
 def export_report(
     case_id: UUID,
     request: Request,
-    principal: Annotated[Principal, Depends(require_case_permission(P.REPORT_EXPORT))],
+    principal: Annotated[Principal, Depends(require_case_permission(P.REPORT_EXPORT, rate_limit="report.export"))],
     repository: RepositoryDep,
     format: Annotated[Literal["json", "html", "pdf"], Query()] = "json",
 ) -> Any:
@@ -274,7 +278,8 @@ def render_html(report: dict[str, Any]) -> str:
     )
     findings = "".join(
         f"<li><strong>{e(f['filename'])}</strong> &mdash; {e(f['area'])}: "
-        f"<code>{e(f['rule'])}</code> {e(f['reason'])}</li>"
+        f"<strong>{e(f['severity'].upper())}</strong> <code>{e(f['rule'])}</code> {e(f['reason'])}"
+        f"<br/>Recommended action: {e(f['recommended_action'])}</li>"
         for f in report["findings"]
     ) or "<li>None.</li>"
     custody = "".join(
@@ -350,7 +355,8 @@ def render_pdf(report: dict[str, Any]) -> bytes:
     if not report["findings"]:
         doc.text("None.")
     for f in report["findings"]:
-        doc.text(f"{f['filename']} - {f['area']}: [{f['rule']}] {f['reason']}")
+        doc.text(f"{f['filename']} - {f['area']}: {f['severity'].upper()} [{f['rule']}] {f['reason']}")
+        doc.text(f"Recommended action: {f['recommended_action']}", space_after=4)
 
     doc.heading("Evidence")
     for i in report["evidence_items"]:
