@@ -13,9 +13,10 @@ from app.api.deps import (
     RepositoryDep,
     require_case_permission,
 )
-from app.core.errors import ApiError, ErrorCode
+from app.core.errors import ApiError, ErrorCode, conflict
+from app.repositories.base import ConcurrentModification
 from app.services import audit
-from security_engine.custody import verify_custody_chain
+from security_engine.custody import validate_transfer, verify_custody_chain
 from security_engine.policy import Permission as P
 
 router = APIRouter(tags=["custody"])
@@ -113,26 +114,40 @@ def transfer_custody(
     evidence = repository.get_evidence(evidence_id)
     if not evidence or evidence.case_id != case_id:
         raise ApiError(404, ErrorCode.NOT_FOUND, "Evidence not found.")
-    if evidence.status != "sealed" or not evidence.sha256:
-        raise ApiError(400, ErrorCode.BAD_REQUEST, "Only sealed evidence can undergo custody transfer.")
-    if evidence.current_custodian_id != principal.user_id:
-        raise ApiError(403, ErrorCode.FORBIDDEN, "Only the current custodian can transfer this evidence.")
-    if body.to_user_id == principal.user_id:
-        raise ApiError(400, ErrorCode.BAD_REQUEST, "Cannot transfer custody to yourself.")
 
     recipient = repository.get_user_by_id(body.to_user_id)
-    if not recipient:
-        raise ApiError(404, ErrorCode.NOT_FOUND, "Recipient user not found.")
-
-    event = repository.append_custody_event(
-        evidence_id=evidence_id,
-        event_type="transfer",
-        from_user_id=principal.user_id,
-        to_user_id=body.to_user_id,
-        reason=body.reason,
-        evidence_sha256=evidence.sha256,
-        recorded_by=principal.user_id,
+    decision = validate_transfer(
+        evidence_status=evidence.status,
+        current_custodian_id=evidence.current_custodian_id,
+        requester_id=principal.user_id,
+        recipient_id=body.to_user_id,
+        recipient_active=recipient.is_active if recipient else None,
+        recipient_case_role=repository.get_case_role(case_id, body.to_user_id),
     )
+    if not decision.ok:
+        _record_rejected_transfer(request, principal, repository, evidence_id, body, decision.rule)
+        status = 403 if decision.rule == "custody.not_custodian" else 422
+        code = ErrorCode.FORBIDDEN if status == 403 else ErrorCode.VALIDATION_FAILED
+        raise ApiError(status, code, decision.reason)
+
+    try:
+        event = repository.append_custody_event(
+            evidence_id=evidence_id,
+            event_type="transfer",
+            from_user_id=principal.user_id,
+            to_user_id=body.to_user_id,
+            reason=body.reason,
+            evidence_sha256=evidence.sha256,
+            recorded_by=principal.user_id,
+            expected_custodian_id=principal.user_id,
+        )
+    except ConcurrentModification:
+        _record_rejected_transfer(
+            request, principal, repository, evidence_id, body, "custody.concurrent_change"
+        )
+        raise conflict(
+            "Custody changed while this transfer was being made. Reload and try again."
+        ) from None
 
     audit.record(
         repository,
@@ -148,7 +163,9 @@ def transfer_custody(
             "to_user_id": str(body.to_user_id),
             "sequence_no": event.sequence_no,
             "reason": body.reason,
+            "event_hash": event.event_hash,
         },
+        rule=decision.rule,
     )
 
     return CustodyEventOut(
@@ -166,3 +183,25 @@ def transfer_custody(
         occurred_at=event.occurred_at,
     )
 
+
+
+def _record_rejected_transfer(
+    request: Request,
+    principal: Principal,
+    repository: RepositoryDep,
+    evidence_id: UUID,
+    body: CustodyTransferRequest,
+    rule: str,
+) -> None:
+    audit.record(
+        repository,
+        request,
+        action="custody.transfer",
+        outcome="denied",
+        actor_user_id=principal.user_id,
+        actor_role=principal.role,
+        target_type="evidence",
+        target_id=str(evidence_id),
+        rule=rule,
+        details={"to_user_id": str(body.to_user_id)},
+    )

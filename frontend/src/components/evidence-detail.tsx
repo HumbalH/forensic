@@ -14,6 +14,7 @@ type Props = {
   evidence: EvidenceItem;
   caseId: string;
   currentUserId: string;
+  onCustodyChanged: () => void;
   canVerify: boolean;
   canReadNotes: boolean;
   canSealNotes: boolean;
@@ -25,6 +26,7 @@ export function EvidenceDetail({
   evidence,
   caseId,
   currentUserId,
+  onCustodyChanged,
   canVerify,
   canReadNotes,
   canSealNotes,
@@ -72,6 +74,12 @@ export function EvidenceDetail({
           <p className="mt-1 font-mono text-xs text-zinc-500">
             {evidence.media_type} &middot; {(evidence.declared_size_bytes / 1024).toFixed(1)} KB &middot; {evidence.total_chunks} chunks
           </p>
+          {evidence.status === "rejected" && (
+            <p className="mt-1 text-xs text-red-700 dark:text-red-400">
+              Rejected by <span className="font-mono">{evidence.rejection_rule}</span>:{" "}
+              {evidence.rejection_reason}
+            </p>
+          )}
         </div>
 
         {canVerify && evidence.status === "sealed" && (
@@ -106,11 +114,27 @@ export function EvidenceDetail({
           }`}
         >
           <div className="font-bold">
-            {verification.ok ? "✓ " + verification.reason : "⚠ " + verification.reason}
+            {verification.ok ? "Verified: " : "Integrity failure: "}
+            {verification.reason}
           </div>
-          <div className="mt-1 font-mono text-[10px]">
-            <div>Calculated: {verification.calculated_sha256}</div>
-            <div>Recorded:   {verification.recorded_sha256}</div>
+          <div className="mt-0.5 font-mono text-[10px]">rule {verification.rule}</div>
+          <ul className="mt-2 space-y-0.5">
+            {verification.checks.map((check) => (
+              <li key={check.rule} className="flex gap-2">
+                <span className="w-9 shrink-0 font-semibold">{check.ok ? "PASS" : "FAIL"}</span>
+                <span>
+                  <span className="font-mono text-[10px]">{check.rule}</span> {check.reason}
+                </span>
+              </li>
+            ))}
+          </ul>
+          <div className="mt-2 font-mono text-[10px] break-all">
+            <div>Calculated: {verification.calculated_sha256 || "(file incomplete)"}</div>
+            <div>Recorded:&nbsp;&nbsp; {verification.recorded_sha256}</div>
+            <div className="mt-1 opacity-80">
+              {verification.chunks_checked} chunks re-hashed in {verification.duration_ms} ms ·
+              engine {verification.engine_version}
+            </div>
           </div>
         </div>
       )}
@@ -159,6 +183,7 @@ export function EvidenceDetail({
               currentUserId={currentUserId}
               csrfToken={csrfToken}
               caseMembers={caseMembers}
+              onTransferred={onCustodyChanged}
             />
           )}
 

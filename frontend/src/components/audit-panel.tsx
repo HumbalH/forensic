@@ -4,6 +4,7 @@ import { type FormEvent, useCallback, useEffect, useState } from "react";
 
 import {
   type AuditEntry,
+  AUDIT_EXPORT_URL,
   type ChainVerification,
   listAuditEvents,
   verifyAuditChain,
@@ -139,6 +140,9 @@ export function AuditPanel() {
           >
             {verifying ? "Verifying…" : "Verify chain"}
           </button>
+          <a href={AUDIT_EXPORT_URL} download className={BUTTON_CLASS}>
+            Export full log (JSON)
+          </a>
         </div>
       </div>
 

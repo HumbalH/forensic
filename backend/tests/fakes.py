@@ -14,9 +14,11 @@ from app.repositories.base import (
     CaseMemberRecord,
     CaseRecord,
     ChunkRecord,
+    ConcurrentModification,
     CustodyRecord,
     DuplicateRecord,
     EvidenceRecord,
+    PolicyConfigRecord,
     RepositoryUnavailable,
     SealedNoteRecord,
     SessionRecord,
@@ -40,6 +42,7 @@ class InMemoryRepository:
         self.custody: dict[UUID, list[CustodyRecord]] = {}
         self.notes: dict[UUID, list[SealedNoteRecord]] = {}
         self.audit: list[dict[str, Any]] = []
+        self.policy_versions: list[PolicyConfigRecord] = []
         self.available = True
 
     def _check_available(self) -> None:
@@ -185,11 +188,17 @@ class InMemoryRepository:
         self._check_available()
         return [e for e in self.evidence.values() if e.case_id == case_id]
 
-    def save_chunk(self, evidence_id: UUID, chunk_index: int, size_bytes: int, sha256: str) -> None:
+    def save_chunk(
+        self, evidence_id: UUID, chunk_index: int, size_bytes: int, sha256: str
+    ) -> ChunkRecord:
         self._check_available()
-        self.chunks[(evidence_id, chunk_index)] = ChunkRecord(
-            evidence_id, chunk_index, size_bytes, sha256
+        return self.chunks.setdefault(
+            (evidence_id, chunk_index), ChunkRecord(evidence_id, chunk_index, size_bytes, sha256)
         )
+
+    def get_chunk(self, evidence_id: UUID, chunk_index: int) -> ChunkRecord | None:
+        self._check_available()
+        return self.chunks.get((evidence_id, chunk_index))
 
     def list_chunks(self, evidence_id: UUID) -> list[ChunkRecord]:
         self._check_available()
@@ -204,9 +213,11 @@ class InMemoryRepository:
         manifest_sha256: str,
         engine_version: str,
         user_id: UUID,
-    ) -> None:
+    ) -> CustodyRecord:
         self._check_available()
         ev = self.evidence[evidence_id]
+        if ev.status != "uploading":
+            raise ConcurrentModification
         self.evidence[evidence_id] = replace(
             ev, status="sealed", sha256=sha256, sealed_at=datetime.now(UTC)
         )
@@ -218,6 +229,14 @@ class InMemoryRepository:
             "engine_version": engine_version,
             "created_by": user_id,
         }
+        return self._append_custody(
+            evidence_id, "intake", None, user_id,
+            "Initial evidence intake and SHA-256 sealing", sha256, user_id,
+        )
+
+    def get_manifest(self, evidence_id: UUID) -> dict[str, Any] | None:
+        self._check_available()
+        return self.manifests.get(evidence_id)
 
     def reject_evidence(self, evidence_id: UUID, rule: str, reason: str) -> None:
         self._check_available()
@@ -236,8 +255,26 @@ class InMemoryRepository:
         reason: str,
         evidence_sha256: str,
         recorded_by: UUID,
+        expected_custodian_id: UUID,
     ) -> CustodyRecord:
         self._check_available()
+        ev = self.evidence.get(evidence_id)
+        if ev is None or ev.current_custodian_id != expected_custodian_id:
+            raise ConcurrentModification
+        return self._append_custody(
+            evidence_id, event_type, from_user_id, to_user_id, reason, evidence_sha256, recorded_by
+        )
+
+    def _append_custody(
+        self,
+        evidence_id: UUID,
+        event_type: str,
+        from_user_id: UUID | None,
+        to_user_id: UUID,
+        reason: str,
+        evidence_sha256: str,
+        recorded_by: UUID,
+    ) -> CustodyRecord:
         events = self.custody.setdefault(evidence_id, [])
         sequence_no = len(events) + 1
         previous_hash = events[-1].event_hash if events else None
@@ -277,6 +314,39 @@ class InMemoryRepository:
     def list_custody_events(self, evidence_id: UUID) -> list[CustodyRecord]:
         self._check_available()
         return list(self.custody.get(evidence_id, []))
+
+    # Admin policy configuration
+    def get_policy_config(self) -> PolicyConfigRecord | None:
+        self._check_available()
+        return self.policy_versions[-1] if self.policy_versions else None
+
+    def list_policy_config(self) -> list[PolicyConfigRecord]:
+        self._check_available()
+        return list(reversed(self.policy_versions))
+
+    def append_policy_config(
+        self,
+        max_upload_bytes: int,
+        allowed_extensions: tuple[str, ...],
+        reason: str,
+        changed_by: UUID,
+        expected_version: int,
+    ) -> PolicyConfigRecord:
+        self._check_available()
+        if len(self.policy_versions) != expected_version:
+            raise ConcurrentModification
+        user = self.get_user_by_id(changed_by)
+        record = PolicyConfigRecord(
+            version=expected_version + 1,
+            max_upload_bytes=max_upload_bytes,
+            allowed_extensions=allowed_extensions,
+            reason=reason,
+            changed_by=changed_by,
+            changed_by_username=user.username if user else None,
+            changed_at=datetime.now(UTC),
+        )
+        self.policy_versions.append(record)
+        return record
 
     # Sealed Notes
     def append_sealed_note(

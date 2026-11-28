@@ -1,5 +1,6 @@
 from datetime import datetime
 from typing import Annotated
+from uuid import UUID
 
 from fastapi import APIRouter, Request, Response
 from pydantic import BaseModel, ConfigDict, StringConstraints, field_validator
@@ -40,6 +41,7 @@ class LoginRequest(BaseModel):
 
 
 class UserOut(BaseModel):
+    id: UUID
     username: str
     role: str
     permissions: list[str]
@@ -51,8 +53,8 @@ class SessionOut(BaseModel):
     expires_at: datetime | None = None
 
 
-def _user_out(username: str, role: str) -> UserOut:
-    return UserOut(username=username, role=role, permissions=permissions_for(role))
+def _user_out(user_id: UUID, username: str, role: str) -> UserOut:
+    return UserOut(id=user_id, username=username, role=role, permissions=permissions_for(role))
 
 
 @public_router.post("/login")
@@ -77,7 +79,7 @@ def login(
         path="/",
     )
     return SessionOut(
-        user=_user_out(result.user.username, result.user.role),
+        user=_user_out(result.user.id, result.user.username, result.user.role),
         csrf_token=result.csrf_token,
         expires_at=result.expires_at,
     )
@@ -113,7 +115,7 @@ def logout(
 def me(principal: PrincipalDep, settings: SettingsDep) -> SessionOut:
     """Who is signed in. Also how the browser gets its CSRF token back after a reload."""
     return SessionOut(
-        user=_user_out(principal.username, principal.role),
+        user=_user_out(principal.user_id, principal.username, principal.role),
         csrf_token=csrf_token_for(
             principal.session_token, settings.csrf_secret.get_secret_value().encode()
         ),

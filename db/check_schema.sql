@@ -71,7 +71,7 @@ select pg_temp.must_fail($q$
     values ('00000000-0000-0000-0000-00000000000a', '../../etc/passwd', 'text/plain', 1, 1, 1, 'k2',
             '00000000-0000-0000-0000-000000000001', '00000000-0000-0000-0000-000000000001')
 $q$, '23514');
-select pg_temp.must_fail($q$update evidence set status = 'sealed'$q$, '23514');
+select pg_temp.must_fail($q$update evidence set status = 'sealed' where id = '00000000-0000-0000-0000-0000000000e1'$q$, '23514');
 select pg_temp.must_fail($q$insert into users (username, password_hash, role) values ('Bad Name!', 'x', 'viewer')$q$, '23514');
 select pg_temp.must_fail($q$insert into users (username, password_hash, role) values ('alice', 'x', 'viewer')$q$, '23505');
 
@@ -82,8 +82,18 @@ update evidence
 update evidence
    set current_custodian_id = '00000000-0000-0000-0000-000000000002'
  where id = '00000000-0000-0000-0000-0000000000e1';
-select pg_temp.must_fail($q$update evidence set sha256 = repeat('0', 64)$q$, '23001');
-select pg_temp.must_fail($q$update evidence set original_filename = 'other.png'$q$, '23001');
+select pg_temp.must_fail($q$update evidence set sha256 = repeat('0', 64) where id = '00000000-0000-0000-0000-0000000000e1'$q$, '23001');
+select pg_temp.must_fail($q$update evidence set original_filename = 'other.png' where id = '00000000-0000-0000-0000-0000000000e1'$q$, '23001');
+
+-- Policy versions are append-only too.
+insert into policy_config (version, max_upload_bytes, allowed_extensions, reason, changed_by)
+values (1, 1048576, array['.pdf'], 'check', '00000000-0000-0000-0000-000000000001');
+select pg_temp.must_fail($q$update policy_config set max_upload_bytes = 5$q$, '42501');
+select pg_temp.must_fail($q$delete from policy_config$q$, '42501');
+select pg_temp.must_fail($q$
+    insert into policy_config (version, max_upload_bytes, allowed_extensions, reason, changed_by)
+    values (1, 1, array['.pdf'], 'dup', '00000000-0000-0000-0000-000000000001')
+$q$, '23505');
 select pg_temp.must_fail($q$delete from evidence$q$, '42501');
 
 reset role;
@@ -94,6 +104,7 @@ select pg_temp.must_fail($q$delete from audit_log$q$, '23001');
 select pg_temp.must_fail($q$truncate audit_log$q$, '23001');
 select pg_temp.must_fail($q$delete from custody_events$q$, '23001');
 select pg_temp.must_fail($q$truncate evidence cascade$q$, '23001');
+select pg_temp.must_fail($q$update policy_config set reason = 'edited'$q$, '23001');
 
 rollback;
 

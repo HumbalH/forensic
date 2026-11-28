@@ -203,6 +203,26 @@ create table sealed_notes (
 create index sealed_notes_evidence_idx on sealed_notes (evidence_id);
 
 -- ---------------------------------------------------------------------------
+-- Admin-editable intake policy
+-- ---------------------------------------------------------------------------
+
+-- Each change is a new numbered version, never an update, so every upload can be
+-- traced to the exact rule set that accepted or rejected it. With no rows the
+-- engine's built-in defaults apply (version 0).
+create table policy_config (
+    version             integer primary key,
+    max_upload_bytes    bigint not null,
+    allowed_extensions  text[] not null,
+    reason              text not null,
+    changed_by          uuid not null references users (id) on delete restrict,
+    changed_at          timestamptz not null default now(),
+    constraint policy_config_version_positive check (version >= 1),
+    constraint policy_config_size_range check (max_upload_bytes between 1 and 2147483648),
+    constraint policy_config_extensions_nonempty check (cardinality(allowed_extensions) >= 1),
+    constraint policy_config_reason_length check (char_length(reason) between 3 and 500)
+);
+
+-- ---------------------------------------------------------------------------
 -- Append-only audit log (FR-6)
 -- ---------------------------------------------------------------------------
 
@@ -267,6 +287,11 @@ create trigger evidence_chunks_no_change before update or delete on evidence_chu
 create trigger evidence_chunks_no_truncate before truncate on evidence_chunks
     for each statement execute function reject_mutation();
 
+create trigger policy_config_no_change before update or delete on policy_config
+    for each row execute function reject_mutation();
+create trigger policy_config_no_truncate before truncate on policy_config
+    for each statement execute function reject_mutation();
+
 create trigger sealed_notes_no_change before update or delete on sealed_notes
     for each row execute function reject_mutation();
 create trigger sealed_notes_no_truncate before truncate on sealed_notes
@@ -323,6 +348,7 @@ alter table evidence_manifests enable row level security;
 alter table custody_events     enable row level security;
 alter table sealed_notes       enable row level security;
 alter table audit_log          enable row level security;
+alter table policy_config      enable row level security;
 
 revoke all on schema forensicvault from public;
 
@@ -354,8 +380,8 @@ grant usage on schema forensicvault to forensicvault_app;
 grant select, insert, update on users, sessions, cases, case_members, evidence
     to forensicvault_app;
 grant delete on case_members to forensicvault_app;
-grant select, insert on evidence_chunks, evidence_manifests, custody_events, sealed_notes, audit_log
-    to forensicvault_app;
+grant select, insert on evidence_chunks, evidence_manifests, custody_events, sealed_notes, audit_log,
+    policy_config to forensicvault_app;
 
 -- RLS applies to this role, so it needs an explicit policy per table. The API
 -- does row-level authorization itself; this only lets its role through.
@@ -369,5 +395,6 @@ create policy app_all on evidence_manifests to forensicvault_app using (true) wi
 create policy app_all on custody_events     to forensicvault_app using (true) with check (true);
 create policy app_all on sealed_notes       to forensicvault_app using (true) with check (true);
 create policy app_all on audit_log          to forensicvault_app using (true) with check (true);
+create policy app_all on policy_config      to forensicvault_app using (true) with check (true);
 
 commit;

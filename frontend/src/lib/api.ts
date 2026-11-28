@@ -2,7 +2,7 @@
 // decision is made again on the server.
 
 export type SessionInfo = {
-  user: { username: string; role: string; permissions: string[] };
+  user: { id: string; username: string; role: string; permissions: string[] };
   csrf_token: string;
   expires_at: string | null;
 };
@@ -105,6 +105,8 @@ export type SealedNotesLog = {
   notes: SealedNote[];
 };
 
+export type VerificationCheck = { ok: boolean; rule: string; reason: string };
+
 export type EvidenceVerification = {
   ok: boolean;
   rule: string;
@@ -112,6 +114,29 @@ export type EvidenceVerification = {
   recorded_sha256: string;
   calculated_sha256: string;
   manifest_ok: boolean;
+  chunks_checked: number;
+  checks: VerificationCheck[];
+  engine_version: string;
+  duration_ms: number;
+};
+
+export type PolicyConfig = {
+  version: number;
+  max_upload_bytes: number;
+  allowed_extensions: string[];
+  known_extensions: string[];
+  reason: string | null;
+  changed_by: string | null;
+  changed_at: string | null;
+};
+
+export type PolicyVersion = {
+  version: number;
+  max_upload_bytes: number;
+  allowed_extensions: string[];
+  reason: string;
+  changed_by: string | null;
+  changed_at: string;
 };
 
 export type UserItem = {
@@ -267,7 +292,7 @@ export function uploadEvidenceChunk(
   chunkIndex: number,
   chunkBytes: ArrayBuffer,
   csrfToken: string,
-): Promise<{ chunk_index: number; size_bytes: number; sha256: string }> {
+): Promise<{ chunk_index: number; size_bytes: number; sha256: string; replayed: boolean }> {
   return request(`/cases/${caseId}/evidence/${evidenceId}/chunks/${chunkIndex}`, {
     method: "PUT",
     rawBody: chunkBytes,
@@ -370,6 +395,33 @@ export function listAuditEvents(params: {
 
 export function verifyAuditChain(): Promise<ChainVerification> {
   return request("/audit/verify");
+}
+
+export const AUDIT_EXPORT_URL = "/api/v1/audit/export";
+
+export function reportUrl(caseId: string, format: "json" | "html" | "pdf"): string {
+  return `/api/v1/cases/${caseId}/report?format=${format}`;
+}
+
+// Admin policy configuration
+export function getPolicyConfig(): Promise<PolicyConfig> {
+  return request("/admin/config");
+}
+
+export function getPolicyHistory(): Promise<PolicyVersion[]> {
+  return request("/admin/config/history");
+}
+
+export function updatePolicyConfig(
+  params: {
+    max_upload_bytes: number;
+    allowed_extensions: string[];
+    reason: string;
+    expected_version: number;
+  },
+  csrfToken: string,
+): Promise<PolicyConfig> {
+  return request("/admin/config", { method: "PUT", body: params, csrfToken });
 }
 
 export function navigateAcrossAuthBoundary(path: "/" | "/login"): void {

@@ -29,3 +29,6 @@ Thumbs.db
 
 # local tool config
 .claude/
+
+# evaluation runner server log
+docs/evaluation/api-server.log

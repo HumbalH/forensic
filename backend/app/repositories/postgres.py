@@ -20,9 +20,11 @@ from app.repositories.base import (
     CaseMemberRecord,
     CaseRecord,
     ChunkRecord,
+    ConcurrentModification,
     CustodyRecord,
     DuplicateRecord,
     EvidenceRecord,
+    PolicyConfigRecord,
     RepositoryUnavailable,
     SealedNoteRecord,
     SessionRecord,
@@ -38,6 +40,7 @@ from security_engine.notes import compute_note_seal_hash
 _AUDIT_CHAIN_LOCK = 7_204_113
 _CUSTODY_CHAIN_LOCK = 7_204_114
 _NOTES_CHAIN_LOCK = 7_204_115
+_POLICY_CONFIG_LOCK = 7_204_116
 
 _AUDIT_COLUMNS = """
     sequence_no, occurred_at, actor_user_id, actor_role, action, outcome, target_type,
@@ -348,16 +351,41 @@ class PostgresRepository:
             ).fetchall()
         return [EvidenceRecord(**row) for row in rows]
 
-    def save_chunk(self, evidence_id: UUID, chunk_index: int, size_bytes: int, sha256: str) -> None:
+    def save_chunk(
+        self, evidence_id: UUID, chunk_index: int, size_bytes: int, sha256: str
+    ) -> ChunkRecord:
         with self._connection() as connection:
-            connection.execute(
+            row = connection.execute(
                 """
                 insert into forensicvault.evidence_chunks (evidence_id, chunk_index, size_bytes, sha256)
                 values (%s, %s, %s, %s)
                 on conflict (evidence_id, chunk_index) do nothing
+                returning evidence_id, chunk_index, size_bytes, sha256
                 """,
                 (evidence_id, chunk_index, size_bytes, sha256),
-            )
+            ).fetchone()
+            if row is None:
+                row = connection.execute(
+                    """
+                    select evidence_id, chunk_index, size_bytes, sha256
+                    from forensicvault.evidence_chunks
+                    where evidence_id = %s and chunk_index = %s
+                    """,
+                    (evidence_id, chunk_index),
+                ).fetchone()
+        return ChunkRecord(**row)
+
+    def get_chunk(self, evidence_id: UUID, chunk_index: int) -> ChunkRecord | None:
+        with self._connection() as connection:
+            row = connection.execute(
+                """
+                select evidence_id, chunk_index, size_bytes, sha256
+                from forensicvault.evidence_chunks
+                where evidence_id = %s and chunk_index = %s
+                """,
+                (evidence_id, chunk_index),
+            ).fetchone()
+        return ChunkRecord(**row) if row else None
 
     def list_chunks(self, evidence_id: UUID) -> list[ChunkRecord]:
         with self._connection() as connection:
@@ -380,17 +408,21 @@ class PostgresRepository:
         manifest_sha256: str,
         engine_version: str,
         user_id: UUID,
-    ) -> None:
+    ) -> CustodyRecord:
         with self._connection() as connection:
             with connection.transaction():
-                connection.execute(
+                sealed = connection.execute(
                     """
                     update forensicvault.evidence
                     set status = 'sealed', sha256 = %s, sealed_at = now()
                     where id = %s and status = 'uploading'
+                    returning id
                     """,
                     (sha256, evidence_id),
-                )
+                ).fetchone()
+                if sealed is None:
+                    # Another finalize won, or the upload was rejected meanwhile.
+                    raise ConcurrentModification
                 connection.execute(
                     """
                     insert into forensicvault.evidence_manifests (
@@ -407,6 +439,28 @@ class PostgresRepository:
                         user_id,
                     ),
                 )
+                return self._append_custody(
+                    connection,
+                    evidence_id=evidence_id,
+                    event_type="intake",
+                    from_user_id=None,
+                    to_user_id=user_id,
+                    reason="Initial evidence intake and SHA-256 sealing",
+                    evidence_sha256=sha256,
+                    recorded_by=user_id,
+                )
+
+    def get_manifest(self, evidence_id: UUID) -> dict[str, Any] | None:
+        with self._connection() as connection:
+            row = connection.execute(
+                """
+                select file_sha256, manifest, manifest_sha256, engine_version, created_at
+                from forensicvault.evidence_manifests
+                where evidence_id = %s
+                """,
+                (evidence_id,),
+            ).fetchone()
+        return dict(row) if row else None
 
     def reject_evidence(self, evidence_id: UUID, rule: str, reason: str) -> None:
         with self._connection() as connection:
@@ -432,72 +486,103 @@ class PostgresRepository:
         reason: str,
         evidence_sha256: str,
         recorded_by: UUID,
+        expected_custodian_id: UUID,
     ) -> CustodyRecord:
         with self._connection() as connection:
             with connection.transaction():
-                connection.execute("select pg_advisory_xact_lock(%s)", (_CUSTODY_CHAIN_LOCK,))
-                tail = connection.execute(
+                # The row lock serialises transfers of the same item, so the holder
+                # checked here is still the holder when the event is written.
+                holder = connection.execute(
                     """
-                    select sequence_no, event_hash
-                    from forensicvault.custody_events
-                    where evidence_id = %s
-                    order by sequence_no desc
-                    limit 1
+                    select current_custodian_id from forensicvault.evidence
+                    where id = %s for update
                     """,
                     (evidence_id,),
                 ).fetchone()
-
-                sequence_no = (tail["sequence_no"] + 1) if tail else 1
-                previous_hash = tail["event_hash"] if tail else None
-                occurred_at = datetime.now(UTC)
-
-                event_dict = {
-                    "sequence_no": sequence_no,
-                    "evidence_id": evidence_id,
-                    "event_type": event_type,
-                    "from_user_id": from_user_id,
-                    "to_user_id": to_user_id,
-                    "reason": reason,
-                    "evidence_sha256": evidence_sha256,
-                    "occurred_at": occurred_at,
-                }
-                event_hash = compute_custody_event_hash(event_dict, previous_hash)
-
-                row = connection.execute(
-                    """
-                    insert into forensicvault.custody_events (
-                        evidence_id, sequence_no, event_type, from_user_id, to_user_id,
-                        reason, evidence_sha256, previous_hash, event_hash, recorded_by, occurred_at
-                    )
-                    values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
-                    returning id, evidence_id, sequence_no, event_type, from_user_id, to_user_id,
-                              reason, evidence_sha256, previous_hash, event_hash, recorded_by, occurred_at
-                    """,
-                    (
-                        evidence_id,
-                        sequence_no,
-                        event_type,
-                        from_user_id,
-                        to_user_id,
-                        reason,
-                        evidence_sha256,
-                        previous_hash,
-                        event_hash,
-                        recorded_by,
-                        occurred_at,
-                    ),
-                ).fetchone()
-
-                # Update current_custodian_id on evidence table
-                connection.execute(
-                    """
-                    update forensicvault.evidence
-                    set current_custodian_id = %s
-                    where id = %s
-                    """,
-                    (to_user_id, evidence_id),
+                if holder is None or holder["current_custodian_id"] != expected_custodian_id:
+                    raise ConcurrentModification
+                return self._append_custody(
+                    connection,
+                    evidence_id=evidence_id,
+                    event_type=event_type,
+                    from_user_id=from_user_id,
+                    to_user_id=to_user_id,
+                    reason=reason,
+                    evidence_sha256=evidence_sha256,
+                    recorded_by=recorded_by,
                 )
 
+    def _append_custody(
+        self,
+        connection: psycopg.Connection,
+        *,
+        evidence_id: UUID,
+        event_type: str,
+        from_user_id: UUID | None,
+        to_user_id: UUID,
+        reason: str,
+        evidence_sha256: str,
+        recorded_by: UUID,
+    ) -> CustodyRecord:
+        """Write the next link of the item's custody chain. Caller holds a transaction."""
+        connection.execute("select pg_advisory_xact_lock(%s)", (_CUSTODY_CHAIN_LOCK,))
+        tail = connection.execute(
+            """
+            select sequence_no, event_hash
+            from forensicvault.custody_events
+            where evidence_id = %s
+            order by sequence_no desc
+            limit 1
+            """,
+            (evidence_id,),
+        ).fetchone()
+
+        sequence_no = (tail["sequence_no"] + 1) if tail else 1
+        previous_hash = tail["event_hash"] if tail else None
+        occurred_at = datetime.now(UTC)
+
+        event_dict = {
+            "sequence_no": sequence_no,
+            "evidence_id": evidence_id,
+            "event_type": event_type,
+            "from_user_id": from_user_id,
+            "to_user_id": to_user_id,
+            "reason": reason,
+            "evidence_sha256": evidence_sha256,
+            "occurred_at": occurred_at,
+        }
+        event_hash = compute_custody_event_hash(event_dict, previous_hash)
+
+        row = connection.execute(
+            """
+            insert into forensicvault.custody_events (
+                evidence_id, sequence_no, event_type, from_user_id, to_user_id,
+                reason, evidence_sha256, previous_hash, event_hash, recorded_by, occurred_at
+            )
+            values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+            returning id, evidence_id, sequence_no, event_type, from_user_id, to_user_id,
+                      reason, evidence_sha256, previous_hash, event_hash, recorded_by, occurred_at
+            """,
+            (
+                evidence_id,
+                sequence_no,
+                event_type,
+                from_user_id,
+                to_user_id,
+                reason,
+                evidence_sha256,
+                previous_hash,
+                event_hash,
+                recorded_by,
+                occurred_at,
+            ),
+        ).fetchone()
+
+        if event_type != "intake":
+            connection.execute(
+                "update forensicvault.evidence set current_custodian_id = %s where id = %s",
+                (to_user_id, evidence_id),
+            )
         return CustodyRecord(**row)
 
     def list_custody_events(self, evidence_id: UUID) -> list[CustodyRecord]:
@@ -593,6 +678,69 @@ class PostgresRepository:
                 (evidence_id,),
             ).fetchall()
         return [SealedNoteRecord(**row) for row in rows]
+
+    # ---------------------------------------------------------------------------
+    # Admin policy configuration
+    # ---------------------------------------------------------------------------
+
+    _POLICY_SELECT = """
+        select p.version, p.max_upload_bytes, p.allowed_extensions, p.reason,
+               p.changed_by, u.username as changed_by_username, p.changed_at
+        from forensicvault.policy_config p
+        left join forensicvault.users u on u.id = p.changed_by
+    """
+
+    @staticmethod
+    def _policy_record(row: dict[str, Any]) -> PolicyConfigRecord:
+        return PolicyConfigRecord(**{**row, "allowed_extensions": tuple(row["allowed_extensions"])})
+
+    def get_policy_config(self) -> PolicyConfigRecord | None:
+        with self._connection() as connection:
+            row = connection.execute(
+                self._POLICY_SELECT + " order by p.version desc limit 1"
+            ).fetchone()
+        return self._policy_record(row) if row else None
+
+    def list_policy_config(self) -> list[PolicyConfigRecord]:
+        with self._connection() as connection:
+            rows = connection.execute(
+                self._POLICY_SELECT + " order by p.version desc limit 50"
+            ).fetchall()
+        return [self._policy_record(row) for row in rows]
+
+    def append_policy_config(
+        self,
+        max_upload_bytes: int,
+        allowed_extensions: tuple[str, ...],
+        reason: str,
+        changed_by: UUID,
+        expected_version: int,
+    ) -> PolicyConfigRecord:
+        try:
+            with self._connection() as connection:
+                with connection.transaction():
+                    connection.execute(
+                        "select pg_advisory_xact_lock(%s)", (_POLICY_CONFIG_LOCK,)
+                    )
+                    current = connection.execute(
+                        "select coalesce(max(version), 0) as v from forensicvault.policy_config"
+                    ).fetchone()["v"]
+                    if current != expected_version:
+                        raise ConcurrentModification
+                    connection.execute(
+                        """
+                        insert into forensicvault.policy_config
+                            (version, max_upload_bytes, allowed_extensions, reason, changed_by)
+                        values (%s, %s, %s, %s, %s)
+                        """,
+                        (current + 1, max_upload_bytes, list(allowed_extensions), reason, changed_by),
+                    )
+                    row = connection.execute(
+                        self._POLICY_SELECT + " where p.version = %s", (current + 1,)
+                    ).fetchone()
+        except psycopg.errors.UniqueViolation as error:
+            raise ConcurrentModification from error
+        return self._policy_record(row)
 
     # ---------------------------------------------------------------------------
     # Audit Log (FR-6)

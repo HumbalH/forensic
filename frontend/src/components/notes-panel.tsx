@@ -1,6 +1,6 @@
 "use client";
 
-import { type FormEvent, useEffect, useState } from "react";
+import { type FormEvent, useCallback, useEffect, useState } from "react";
 import { type SealedNotesLog, listSealedNotes, sealNote } from "@/lib/api";
 
 type Props = {
@@ -20,25 +20,43 @@ export function NotesPanel({ caseId, evidenceId, canSealNote, csrfToken }: Props
   const [content, setContent] = useState("");
   const [submitting, setSubmitting] = useState(false);
 
-  async function loadNotes() {
-    setLoading(true);
+  const loadNotes = useCallback(async () => {
     try {
-      const data = await listSealedNotes(caseId, evidenceId);
-      setLog(data);
+      setLog(await listSealedNotes(caseId, evidenceId));
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to load sealed notes.");
     } finally {
       setLoading(false);
     }
-  }
+  }, [caseId, evidenceId]);
 
   useEffect(() => {
-    loadNotes();
+    let cancelled = false;
+    listSealedNotes(caseId, evidenceId)
+      .then((data) => {
+        if (!cancelled) setLog(data);
+      })
+      .catch((err: unknown) => {
+        if (!cancelled) setError(err instanceof Error ? err.message : "Failed to load sealed notes.");
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
   }, [caseId, evidenceId]);
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
     if (!content.trim()) return;
+    if (
+      !window.confirm(
+        "Seal this note?\n\nSealed notes are hash-chained and can never be edited or deleted.",
+      )
+    ) {
+      return;
+    }
     setSubmitting(true);
     setError(null);
     try {
@@ -90,10 +108,12 @@ export function NotesPanel({ caseId, evidenceId, canSealNote, csrfToken }: Props
           className="rounded-lg border border-zinc-200 bg-zinc-50 p-3 dark:border-zinc-800 dark:bg-zinc-950/50 text-xs space-y-3"
         >
           <div>
-            <label className="block font-medium text-zinc-700 dark:text-zinc-300">
+            <label htmlFor="note-content" className="block font-medium text-zinc-700 dark:text-zinc-300">
               Forensic Observation / Analysis Notes
             </label>
             <textarea
+              id="note-content"
+              maxLength={10000}
               rows={3}
               value={content}
               onChange={(e) => setContent(e.target.value)}

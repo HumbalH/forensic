@@ -47,7 +47,8 @@ export function EvidenceIntake({ caseId, csrfToken, onUploaded }: Props) {
     const ext = "." + selected.name.split(".").pop()?.toLowerCase();
     if (!ALLOWED_EXTENSIONS[ext]) {
       setError(
-        `Extension '${ext}' is not supported. Allowed formats: PDF, PNG, JPG, ZIP, PCAP, PCAPNG, TXT, LOG.`,
+        `Extension '${ext}' is not supported. Allowed formats: PDF, PNG, JPG, ZIP, PCAP, PCAPNG, TXT, LOG. ` +
+          "The server applies the administrator's current intake policy on top of this.",
       );
       setFile(null);
       return;
@@ -114,6 +115,8 @@ export function EvidenceIntake({ caseId, csrfToken, onUploaded }: Props) {
     } catch (err) {
       setError(err instanceof Error ? err.message : "Evidence upload failed.");
       setStatusText(null);
+      // A refused upload stays on record as "rejected", so show it in the list.
+      onUploaded();
     } finally {
       setUploading(false);
     }
@@ -134,8 +137,10 @@ export function EvidenceIntake({ caseId, csrfToken, onUploaded }: Props) {
 
       <div className="mt-4">
         <label className="flex flex-col items-center justify-center rounded-lg border-2 border-dashed border-zinc-300 p-6 text-center hover:border-zinc-400 cursor-pointer dark:border-zinc-700 dark:hover:border-zinc-600">
+          <span className="sr-only">Choose an evidence file</span>
           <input
             type="file"
+            accept={Object.keys(ALLOWED_EXTENSIONS).join(",")}
             onChange={handleFileChange}
             disabled={uploading}
             className="hidden"
@@ -169,7 +174,10 @@ export function EvidenceIntake({ caseId, csrfToken, onUploaded }: Props) {
           <div className="mt-4 space-y-2">
             <div className="flex justify-between text-xs font-medium text-zinc-600 dark:text-zinc-400">
               <span>{statusText}</span>
-              <span>{progress}%</span>
+              <span>
+                {totalChunks > 0 && `${currentChunk}/${totalChunks} · `}
+                {progress}%
+              </span>
             </div>
             <div className="h-2 w-full overflow-hidden rounded-full bg-zinc-200 dark:bg-zinc-800">
               <div

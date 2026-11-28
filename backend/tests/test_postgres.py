@@ -24,7 +24,12 @@ from psycopg import sql
 from psycopg.conninfo import make_conninfo
 
 from app.main import create_app
-from app.repositories.base import AuditEvent, DuplicateRecord, RepositoryUnavailable
+from app.repositories.base import (
+    AuditEvent,
+    ConcurrentModification,
+    DuplicateRecord,
+    RepositoryUnavailable,
+)
 from app.repositories.postgres import PostgresRepository
 from security_engine.audit_chain import verify_chain
 from security_engine.credentials import hash_password, hash_session_token
@@ -318,3 +323,106 @@ def test_full_flow_through_the_api(api, repo, admin_url):
     verification = admin.get("/api/v1/audit/verify").json()
     assert verification["ok"] is True, verification
     assert verification["entries_checked"] >= 5
+
+
+def _sealable_evidence(repo):
+    """A case with one uploading evidence item and its two analysts."""
+    holder, other = _new_user(repo), _new_user(repo)
+    case = repo.create_case(f"RACE-{secrets.token_hex(4)}", "Race", holder.id)
+    for user in (holder, other):
+        repo.add_case_member(case.id, user.id, "analyst", holder.id)
+    evidence = repo.create_evidence(
+        case_id=case.id,
+        original_filename="race.log",
+        media_type="text/plain",
+        declared_size_bytes=4,
+        chunk_size_bytes=4,
+        total_chunks=1,
+        storage_key=secrets.token_hex(16),
+        current_custodian_id=holder.id,
+        uploaded_by=holder.id,
+    )
+    repo.save_chunk(evidence.id, 0, 4, "a" * 64)
+    return evidence, holder, other
+
+
+def _finalize(repo, evidence, user):
+    return repo.finalize_evidence(
+        evidence_id=evidence.id,
+        sha256="b" * 64,
+        manifest_data={"file_sha256": "b" * 64},
+        manifest_sha256="c" * 64,
+        engine_version="test",
+        user_id=user.id,
+    )
+
+
+def test_racing_finalizes_seal_exactly_once(repo):
+    """T4 / T-final: repeated finalize produces one seal and one intake event."""
+    evidence, holder, _ = _sealable_evidence(repo)
+
+    def attempt(_):
+        try:
+            _finalize(repo, evidence, holder)
+            return "sealed"
+        except ConcurrentModification:
+            return "conflict"
+        except psycopg.errors.UniqueViolation:
+            return "unique"
+
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        outcomes = list(pool.map(attempt, range(6)))
+
+    assert outcomes.count("sealed") == 1, outcomes
+    assert len(repo.list_custody_events(evidence.id)) == 1
+
+
+def test_racing_custody_transfers_leave_one_winner(repo):
+    """T4: two transfers by the same holder; only the first may succeed."""
+    evidence, holder, other = _sealable_evidence(repo)
+    _finalize(repo, evidence, holder)
+    recipients = [other] + [_new_user(repo) for _ in range(5)]
+
+    def attempt(recipient):
+        try:
+            repo.append_custody_event(
+                evidence_id=evidence.id,
+                event_type="transfer",
+                from_user_id=holder.id,
+                to_user_id=recipient.id,
+                reason="race",
+                evidence_sha256="b" * 64,
+                recorded_by=holder.id,
+                expected_custodian_id=holder.id,
+            )
+            return recipient.id
+        except ConcurrentModification:
+            return None
+
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        winners = [w for w in pool.map(attempt, recipients) if w]
+
+    assert len(winners) == 1
+    events = repo.list_custody_events(evidence.id)
+    assert [e.sequence_no for e in events] == [1, 2]
+    assert repo.get_evidence(evidence.id).current_custodian_id == winners[0]
+
+
+def test_resent_chunk_keeps_the_first_hash(repo):
+    evidence, _, _ = _sealable_evidence(repo)
+    stored = repo.save_chunk(evidence.id, 0, 4, "f" * 64)
+    assert stored.sha256 == "a" * 64
+
+
+def test_policy_versions_append_and_reject_stale_writers(repo):
+    admin = _new_user(repo, "admin")
+    current = repo.get_policy_config()
+    start = current.version if current else 0
+    first = repo.append_policy_config(4096, (".pdf",), "tighten", admin.id, start)
+    assert first.version == start + 1
+    assert first.allowed_extensions == (".pdf",)
+    assert first.changed_by_username == admin.username
+    with pytest.raises(ConcurrentModification):
+        repo.append_policy_config(8192, (".log",), "stale", admin.id, start)
+    assert repo.get_policy_config().version == start + 1
+    assert repo.list_policy_config()[0].version == start + 1
