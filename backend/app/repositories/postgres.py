@@ -20,6 +20,7 @@ from app.repositories.base import (
     CaseMemberRecord,
     CaseRecord,
     ChunkRecord,
+    CustodyConflict,
     CustodyRecord,
     DuplicateRecord,
     EvidenceRecord,
@@ -348,16 +349,29 @@ class PostgresRepository:
             ).fetchall()
         return [EvidenceRecord(**row) for row in rows]
 
-    def save_chunk(self, evidence_id: UUID, chunk_index: int, size_bytes: int, sha256: str) -> None:
+    def save_chunk(
+        self, evidence_id: UUID, chunk_index: int, size_bytes: int, sha256: str
+    ) -> ChunkRecord:
         with self._connection() as connection:
-            connection.execute(
+            row = connection.execute(
                 """
                 insert into forensicvault.evidence_chunks (evidence_id, chunk_index, size_bytes, sha256)
                 values (%s, %s, %s, %s)
                 on conflict (evidence_id, chunk_index) do nothing
+                returning evidence_id, chunk_index, size_bytes, sha256
                 """,
                 (evidence_id, chunk_index, size_bytes, sha256),
-            )
+            ).fetchone()
+            if row is None:
+                row = connection.execute(
+                    """
+                    select evidence_id, chunk_index, size_bytes, sha256
+                    from forensicvault.evidence_chunks
+                    where evidence_id = %s and chunk_index = %s
+                    """,
+                    (evidence_id, chunk_index),
+                ).fetchone()
+        return ChunkRecord(**row)
 
     def list_chunks(self, evidence_id: UUID) -> list[ChunkRecord]:
         with self._connection() as connection:
@@ -432,10 +446,24 @@ class PostgresRepository:
         reason: str,
         evidence_sha256: str,
         recorded_by: UUID,
+        expected_custodian_id: UUID | None = None,
     ) -> CustodyRecord:
         with self._connection() as connection:
             with connection.transaction():
                 connection.execute("select pg_advisory_xact_lock(%s)", (_CUSTODY_CHAIN_LOCK,))
+                if expected_custodian_id is not None:
+                    # Checked under the lock, so two racing transfers can't both pass.
+                    holder = connection.execute(
+                        """
+                        select current_custodian_id
+                        from forensicvault.evidence
+                        where id = %s
+                        for update
+                        """,
+                        (evidence_id,),
+                    ).fetchone()
+                    if holder is None or holder["current_custodian_id"] != expected_custodian_id:
+                        raise CustodyConflict()
                 tail = connection.execute(
                     """
                     select sequence_no, event_hash

@@ -183,6 +183,7 @@ Every error has the same shape, and the codes are stable. Stack traces only go t
 | `CSRF_FAILED` | 403 | Missing or wrong `X-CSRF-Token` |
 | `NOT_FOUND` | 404 | No such route |
 | `METHOD_NOT_ALLOWED` | 405 | Wrong method for the route |
+| `CONFLICT` | 409 | A chunk was resent with different bytes, or custody changed hands mid-transfer |
 | `PAYLOAD_TOO_LARGE` | 413 | Body over the limit |
 | `VALIDATION_FAILED` | 422 | Bad input. Lists fields and error types, never the submitted values |
 | `RATE_LIMITED` | 429 | Too many failed logins. See `Retry-After` |

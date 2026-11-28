@@ -89,6 +89,7 @@ class VerificationOut(BaseModel):
     recorded_sha256: str
     calculated_sha256: str
     manifest_ok: bool
+    altered_chunks: list[int] = []
 
 
 def _evidence_out(e: EvidenceRecord) -> EvidenceOut:
@@ -226,10 +227,38 @@ async def upload_chunk(
             raise ApiError(422, ErrorCode.VALIDATION_FAILED, content_check.reason)
 
     chunk_hash = sha256_bytes(data)
-    chunk_path = STORAGE_DIR / evidence.storage_key / f"{chunk_index}.chunk"
-    chunk_path.write_bytes(data)
+    chunk_dir = STORAGE_DIR / evidence.storage_key
+    chunk_path = chunk_dir / f"{chunk_index}.chunk"
 
-    repository.save_chunk(evidence_id, chunk_index, len(data), chunk_hash)
+    # Write to a temporary file first. The database row decides which bytes own this
+    # index: a retry with the same bytes is accepted, but different bytes for an index
+    # already received are refused, so a chunk can't be swapped before sealing.
+    temp_path = chunk_dir / f"{chunk_index}.{uuid4().hex}.part"
+    temp_path.write_bytes(data)
+    try:
+        stored = repository.save_chunk(evidence_id, chunk_index, len(data), chunk_hash)
+        if not (stored.size_bytes == len(data) and digests_match(stored.sha256, chunk_hash)):
+            audit.record(
+                repository,
+                request,
+                action="evidence.chunk_conflict",
+                outcome="denied",
+                actor_user_id=principal.user_id,
+                actor_role=principal.role,
+                target_type="evidence",
+                target_id=str(evidence_id),
+                rule="evidence.chunk_already_received",
+                details={"chunk_index": chunk_index, "recorded_sha256": stored.sha256},
+            )
+            raise ApiError(
+                409,
+                ErrorCode.CONFLICT,
+                f"Chunk {chunk_index} was already received with different content.",
+            )
+        os.replace(temp_path, chunk_path)
+    finally:
+        temp_path.unlink(missing_ok=True)
+
     return ChunkUploadOut(chunk_index=chunk_index, size_bytes=len(data), sha256=chunk_hash)
 
 
@@ -267,6 +296,22 @@ def finalize_upload(
         if not chunk_file.exists():
             raise ApiError(500, ErrorCode.INTERNAL_ERROR, f"Missing chunk {c.index} on disk.")
         chunk_bytes = chunk_file.read_bytes()
+        if len(chunk_bytes) != c.size_bytes or not digests_match(sha256_bytes(chunk_bytes), c.sha256):
+            reason = f"Chunk {c.index} on disk does not match its recorded SHA-256."
+            repository.reject_evidence(evidence_id, "evidence.chunk_mismatch", reason)
+            audit.record(
+                repository,
+                request,
+                action="evidence.seal_rejected",
+                outcome="denied",
+                actor_user_id=principal.user_id,
+                actor_role=principal.role,
+                target_type="evidence",
+                target_id=str(evidence_id),
+                rule="evidence.chunk_mismatch",
+                details={"chunk_index": c.index},
+            )
+            raise ApiError(422, ErrorCode.VALIDATION_FAILED, reason)
         file_hasher.update(chunk_bytes)
         total_bytes += len(chunk_bytes)
 
@@ -346,6 +391,8 @@ def verify_evidence(
     file_hasher = hashlib.sha256()
     chunks = repository.list_chunks(evidence_id)
 
+    altered_chunks: list[int] = []
+
     for c in chunks:
         chunk_file = chunk_dir / f"{c.chunk_index}.chunk"
         if not chunk_file.exists():
@@ -357,10 +404,22 @@ def verify_evidence(
                 calculated_sha256="",
                 manifest_ok=False,
             )
-        file_hasher.update(chunk_file.read_bytes())
+        chunk_bytes = chunk_file.read_bytes()
+        if not digests_match(sha256_bytes(chunk_bytes), c.sha256):
+            altered_chunks.append(c.chunk_index)
+        file_hasher.update(chunk_bytes)
 
     calculated_hash = file_hasher.hexdigest()
-    matches = digests_match(calculated_hash, evidence.sha256)
+    matches = digests_match(calculated_hash, evidence.sha256) and not altered_chunks
+    if matches:
+        reason = "Evidence SHA-256 matches sealed record."
+    elif altered_chunks:
+        reason = (
+            "Evidence content has been altered: chunk(s) "
+            f"{', '.join(map(str, altered_chunks[:20]))} no longer match their recorded SHA-256."
+        )
+    else:
+        reason = "Evidence content has been altered or tampered with."
 
     audit.record(
         repository,
@@ -371,15 +430,20 @@ def verify_evidence(
         actor_role=principal.role,
         target_type="evidence",
         target_id=str(evidence_id),
-        details={"matches": matches, "calculated": calculated_hash},
+        details={
+            "matches": matches,
+            "calculated": calculated_hash,
+            "altered_chunks": altered_chunks[:20],
+        },
     )
 
     return VerificationOut(
         ok=matches,
         rule="evidence.hash_intact" if matches else "evidence.hash_mismatch",
-        reason="Evidence SHA-256 matches sealed record." if matches else "Evidence content has been altered or tampered with.",
+        reason=reason,
         recorded_sha256=evidence.sha256,
         calculated_sha256=calculated_hash,
         manifest_ok=matches,
+        altered_chunks=altered_chunks,
     )
 

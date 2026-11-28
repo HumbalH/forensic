@@ -24,7 +24,12 @@ from psycopg import sql
 from psycopg.conninfo import make_conninfo
 
 from app.main import create_app
-from app.repositories.base import AuditEvent, DuplicateRecord, RepositoryUnavailable
+from app.repositories.base import (
+    AuditEvent,
+    CustodyConflict,
+    DuplicateRecord,
+    RepositoryUnavailable,
+)
 from app.repositories.postgres import PostgresRepository
 from security_engine.audit_chain import verify_chain
 from security_engine.credentials import hash_password, hash_session_token
@@ -208,6 +213,63 @@ def test_concurrent_writers_keep_the_chain_intact(repo):
     assert checked == len(entries)
     links = [entry["previous_hash"] for entry in entries]
     assert len(links) == len(set(links))
+
+
+def _new_evidence(repo, holder):
+    case = repo.create_case(f"C-{secrets.token_hex(4)}", "Race test", holder.id)
+    return repo.create_evidence(
+        case_id=case.id,
+        original_filename="capture.pcap",
+        media_type="application/vnd.tcpdump.pcap",
+        declared_size_bytes=10,
+        chunk_size_bytes=10,
+        total_chunks=1,
+        storage_key=uuid4().hex,
+        current_custodian_id=holder.id,
+        uploaded_by=holder.id,
+    )
+
+
+def test_concurrent_custody_transfers_only_one_wins(repo):
+    """T4: eight transfers race from the same holder; exactly one may succeed."""
+    holder = _new_user(repo)
+    recipients = [_new_user(repo) for _ in range(8)]
+    evidence = _new_evidence(repo, holder)
+    repo.append_custody_event(
+        evidence_id=evidence.id, event_type="intake", from_user_id=None, to_user_id=holder.id,
+        reason="intake", evidence_sha256="a" * 64, recorded_by=holder.id,
+    )
+
+    def transfer(recipient):
+        try:
+            repo.append_custody_event(
+                evidence_id=evidence.id, event_type="transfer", from_user_id=holder.id,
+                to_user_id=recipient.id, reason="race", evidence_sha256="a" * 64,
+                recorded_by=holder.id, expected_custodian_id=holder.id,
+            )
+            return recipient.id
+        except CustodyConflict:
+            return None
+
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        winners = [w for w in pool.map(transfer, recipients) if w is not None]
+
+    assert len(winners) == 1
+    events = repo.list_custody_events(evidence.id)
+    assert [e.event_type for e in events] == ["intake", "transfer"]
+    assert repo.get_evidence(evidence.id).current_custodian_id == winners[0]
+
+
+def test_a_resent_chunk_keeps_the_first_record(repo):
+    holder = _new_user(repo)
+    evidence = _new_evidence(repo, holder)
+
+    first = repo.save_chunk(evidence.id, 0, 5, "b" * 64)
+    again = repo.save_chunk(evidence.id, 0, 7, "c" * 64)
+
+    assert first == again
+    assert again.sha256 == "b" * 64 and again.size_bytes == 5
+    assert len(repo.list_chunks(evidence.id)) == 1
 
 
 @pytest.mark.parametrize(

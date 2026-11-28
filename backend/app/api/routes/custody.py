@@ -14,9 +14,10 @@ from app.api.deps import (
     require_case_permission,
 )
 from app.core.errors import ApiError, ErrorCode
+from app.repositories.base import CustodyConflict
 from app.services import audit
 from security_engine.custody import verify_custody_chain
-from security_engine.policy import Permission as P
+from security_engine.policy import Permission as P, decide, effective_case_role
 
 router = APIRouter(tags=["custody"])
 
@@ -120,19 +121,63 @@ def transfer_custody(
     if body.to_user_id == principal.user_id:
         raise ApiError(400, ErrorCode.BAD_REQUEST, "Cannot transfer custody to yourself.")
 
+    # The recipient must be able to hold evidence on this case: an active account
+    # acting as an analyst here. Unknown and ineligible users get the same answer.
     recipient = repository.get_user_by_id(body.to_user_id)
-    if not recipient:
-        raise ApiError(404, ErrorCode.NOT_FOUND, "Recipient user not found.")
-
-    event = repository.append_custody_event(
-        evidence_id=evidence_id,
-        event_type="transfer",
-        from_user_id=principal.user_id,
-        to_user_id=body.to_user_id,
-        reason=body.reason,
-        evidence_sha256=evidence.sha256,
-        recorded_by=principal.user_id,
+    recipient_role = (
+        effective_case_role(recipient.role, repository.get_case_role(case_id, recipient.id))
+        if recipient and recipient.is_active
+        else None
     )
+    eligibility = decide(recipient_role, P.CUSTODY_TRANSFER)
+    if not eligibility.allowed:
+        audit.record(
+            repository,
+            request,
+            action="custody.transfer",
+            outcome="denied",
+            actor_user_id=principal.user_id,
+            actor_role=principal.role,
+            target_type="evidence",
+            target_id=str(evidence_id),
+            rule="custody.recipient_ineligible",
+            details={"to_user_id": str(body.to_user_id), "policy_rule": eligibility.rule},
+        )
+        raise ApiError(
+            422,
+            ErrorCode.VALIDATION_FAILED,
+            "The recipient must be an active analyst on this case.",
+        )
+
+    try:
+        event = repository.append_custody_event(
+            evidence_id=evidence_id,
+            event_type="transfer",
+            from_user_id=principal.user_id,
+            to_user_id=body.to_user_id,
+            reason=body.reason,
+            evidence_sha256=evidence.sha256,
+            recorded_by=principal.user_id,
+            expected_custodian_id=principal.user_id,
+        )
+    except CustodyConflict:
+        audit.record(
+            repository,
+            request,
+            action="custody.transfer",
+            outcome="denied",
+            actor_user_id=principal.user_id,
+            actor_role=principal.role,
+            target_type="evidence",
+            target_id=str(evidence_id),
+            rule="custody.custodian_changed",
+            details={"to_user_id": str(body.to_user_id)},
+        )
+        raise ApiError(
+            409,
+            ErrorCode.CONFLICT,
+            "Custody of this evidence changed while the transfer was being made. Reload and try again.",
+        ) from None
 
     audit.record(
         repository,

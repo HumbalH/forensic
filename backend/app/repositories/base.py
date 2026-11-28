@@ -15,6 +15,10 @@ class DuplicateRecord(Exception):
     """A unique constraint rejected the write."""
 
 
+class CustodyConflict(Exception):
+    """The evidence changed hands before this custody event could be recorded."""
+
+
 @dataclass(frozen=True)
 class UserRecord:
     id: UUID
@@ -177,7 +181,12 @@ class Repository(Protocol):
 
     def list_evidence_for_case(self, case_id: UUID) -> list[EvidenceRecord]: ...
 
-    def save_chunk(self, evidence_id: UUID, chunk_index: int, size_bytes: int, sha256: str) -> None: ...
+    def save_chunk(
+        self, evidence_id: UUID, chunk_index: int, size_bytes: int, sha256: str
+    ) -> ChunkRecord:
+        """Record a chunk once. Returns the stored record, which is the earlier one if
+        this index was already received, so the caller can tell a retry from a swap."""
+        ...
 
     def list_chunks(self, evidence_id: UUID) -> list[ChunkRecord]: ...
 
@@ -203,7 +212,11 @@ class Repository(Protocol):
         reason: str,
         evidence_sha256: str,
         recorded_by: UUID,
-    ) -> CustodyRecord: ...
+        expected_custodian_id: UUID | None = None,
+    ) -> CustodyRecord:
+        """Append to the chain. With expected_custodian_id, raises CustodyConflict
+        unless that user still holds the evidence, checked under the chain lock."""
+        ...
 
     def list_custody_events(self, evidence_id: UUID) -> list[CustodyRecord]: ...
 

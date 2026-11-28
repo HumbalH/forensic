@@ -1,6 +1,7 @@
 """Verification and case report generation routes (FR-7)."""
 
 from datetime import UTC, datetime
+from html import escape
 from typing import Annotated, Any, Literal
 from uuid import UUID
 
@@ -132,11 +133,14 @@ def export_report(
     )
 
     if format == "html":
+        # Everything user-supplied (filenames, case title, usernames) is escaped, so
+        # a name like "<img onerror=...>.png" shows as text instead of running.
+        e_ = lambda value: escape(str(value), quote=True)  # noqa: E731
         html_content = f"""<!DOCTYPE html>
 <html>
 <head>
     <meta charset="utf-8"/>
-    <title>Forensic Report - {case.case_number}</title>
+    <title>Forensic Report - {e_(case.case_number)}</title>
     <style>
         body {{ font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; margin: 40px; color: #111; line-height: 1.5; }}
         h1, h2, h3 {{ border-bottom: 1px solid #ddd; padding-bottom: 8px; }}
@@ -151,9 +155,9 @@ def export_report(
 </head>
 <body>
     <h1>Digital Forensics Chain-of-Custody Report</h1>
-    <p><strong>Case Number:</strong> {case.case_number} &mdash; {case.title}</p>
+    <p><strong>Case Number:</strong> {e_(case.case_number)} &mdash; {e_(case.title)}</p>
     <p><strong>Verdict:</strong> <span class="badge {'pass' if overall_intact else 'fail'}">{'VERIFIED AUTHENTIC' if overall_intact else 'INTEGRITY COMPROMISED'}</span></p>
-    <p><strong>Exported By:</strong> {principal.username} ({principal.role}) at {report_data['generated_at']}</p>
+    <p><strong>Exported By:</strong> {e_(principal.username)} ({e_(principal.role)}) at {e_(report_data['generated_at'])}</p>
     
     <h2>Evidence Intake &amp; Hashes</h2>
     <table>
@@ -166,20 +170,27 @@ def export_report(
             <th>Sealed Notes</th>
         </tr>
         {''.join(f'''<tr>
-            <td>{e["filename"]}</td>
-            <td>{e["media_type"]}</td>
-            <td>{e["size_bytes"]} B</td>
-            <td class="hash">{e["sha256"] or "UNSEALED"}</td>
+            <td>{e_(e["filename"])}</td>
+            <td>{e_(e["media_type"])}</td>
+            <td>{e_(e["size_bytes"])} B</td>
+            <td class="hash">{e_(e["sha256"] or "UNSEALED")}</td>
             <td><span class="badge {'pass' if e['custody_chain']['intact'] else 'fail'}">{'INTACT' if e['custody_chain']['intact'] else 'BROKEN'} ({e['custody_chain']['events_count']} events)</span></td>
             <td><span class="badge {'pass' if e['sealed_notes']['intact'] else 'fail'}">{'INTACT' if e['sealed_notes']['intact'] else 'BROKEN'} ({e['sealed_notes']['count']} notes)</span></td>
         </tr>''' for e in evidence_reports)}
     </table>
 
     <h2>Audit Trail &amp; Verification Note</h2>
-    <p>This report has been compiled directly from the append-only cryptographic storage of ForensicVault (Engine v{ENGINE_VERSION}). All SHA-256 digests and link hashes have been independently verified.</p>
+    <p>This report has been compiled directly from the append-only cryptographic storage of ForensicVault (Engine v{e_(ENGINE_VERSION)}). All SHA-256 digests and link hashes have been independently verified.</p>
 </body>
 </html>"""
-        return Response(content=html_content, media_type="text/html")
+        # A second line of defence: the report page may not run any script at all.
+        return Response(
+            content=html_content,
+            media_type="text/html",
+            headers={
+                "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+            },
+        )
 
     return report_data
 

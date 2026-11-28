@@ -14,6 +14,7 @@ from app.repositories.base import (
     CaseMemberRecord,
     CaseRecord,
     ChunkRecord,
+    CustodyConflict,
     CustodyRecord,
     DuplicateRecord,
     EvidenceRecord,
@@ -185,10 +186,12 @@ class InMemoryRepository:
         self._check_available()
         return [e for e in self.evidence.values() if e.case_id == case_id]
 
-    def save_chunk(self, evidence_id: UUID, chunk_index: int, size_bytes: int, sha256: str) -> None:
+    def save_chunk(
+        self, evidence_id: UUID, chunk_index: int, size_bytes: int, sha256: str
+    ) -> ChunkRecord:
         self._check_available()
-        self.chunks[(evidence_id, chunk_index)] = ChunkRecord(
-            evidence_id, chunk_index, size_bytes, sha256
+        return self.chunks.setdefault(
+            (evidence_id, chunk_index), ChunkRecord(evidence_id, chunk_index, size_bytes, sha256)
         )
 
     def list_chunks(self, evidence_id: UUID) -> list[ChunkRecord]:
@@ -236,8 +239,13 @@ class InMemoryRepository:
         reason: str,
         evidence_sha256: str,
         recorded_by: UUID,
+        expected_custodian_id: UUID | None = None,
     ) -> CustodyRecord:
         self._check_available()
+        if expected_custodian_id is not None:
+            holder = self.evidence.get(evidence_id)
+            if holder is None or holder.current_custodian_id != expected_custodian_id:
+                raise CustodyConflict()
         events = self.custody.setdefault(evidence_id, [])
         sequence_no = len(events) + 1
         previous_hash = events[-1].event_hash if events else None
