@@ -64,7 +64,7 @@ Follows the proposal's illustrative example: a normal sample, an adverse sample,
 
 ## 8. Evidence of testing (30 s)
 
-Show `docs/evaluation/RESULTS.md`: 9 of 9 cases passing, 9/9 adverse samples detected, 0/40 false positives, verification latency. Mention the 289 automated tests and the restart-recovery case.
+Show `docs/evaluation/RESULTS.md`: 9 of 9 cases passing, 9/9 adverse samples detected, 0/40 false positives, verification latency. Mention the 332 automated tests and the restart-recovery case.
 
 ## If something goes wrong
 

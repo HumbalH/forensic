@@ -3,7 +3,7 @@
 from dataclasses import dataclass
 from enum import StrEnum
 
-POLICY_VERSION = "2026.1"
+POLICY_VERSION = "2026.2"  # 2026.2: case membership became admin-only
 
 
 class Role(StrEnum):
@@ -18,6 +18,9 @@ class Permission(StrEnum):
     CONFIG_MANAGE = "config:manage"
     AUDIT_READ = "audit:read"
     CASE_CREATE = "case:create"
+    # Adding people to a case or changing their case role. Admin only, so an analyst
+    # cannot widen access to evidence they hold.
+    CASE_MANAGE_MEMBERS = "case:manage_members"
     # Per-case: decided by the user's effective role on that case.
     CASE_READ = "case:read"
     EVIDENCE_READ = "evidence:read"
@@ -39,6 +42,7 @@ _GRANTS: dict[Role, frozenset[Permission]] = {
             Permission.CONFIG_MANAGE,
             Permission.AUDIT_READ,
             Permission.CASE_CREATE,
+            Permission.CASE_MANAGE_MEMBERS,
             Permission.CASE_READ,
             Permission.EVIDENCE_READ,
             Permission.EVIDENCE_VERIFY,

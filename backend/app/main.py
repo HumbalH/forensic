@@ -41,6 +41,9 @@ def create_app(settings: Settings | None = None, repository: Repository | None =
     app.state.login_limiter = FailureLimiter(
         settings.login_max_failures, settings.login_window_seconds
     )
+    app.state.login_ip_limiter = FailureLimiter(
+        settings.login_ip_max_failures, settings.login_window_seconds
+    )
 
     register_error_handlers(app)
     # The last one added runs first, so request IDs exist before the body limit runs.

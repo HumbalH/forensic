@@ -109,6 +109,7 @@ def register_error_handlers(app: FastAPI) -> None:
             {"field": ".".join(str(part) for part in item["loc"]), "type": item["type"]}
             for item in error.errors()
         ]
+        _audit_rejected_input(request, fields)
         return _respond(
             request,
             422,
@@ -145,3 +146,30 @@ def register_error_handlers(app: FastAPI) -> None:
             status_code=500,
             headers={**API_SECURITY_HEADERS, "X-Request-ID": request_id or ""},
         )
+
+
+def _audit_rejected_input(request: Request, fields: list[dict[str, str]]) -> None:
+    """Log input that failed schema validation: which fields and why, never the values.
+
+    Protected routes authenticate before the body is validated, so these entries
+    come from signed-in users or the login form. A failed write is logged to the
+    console and does not change the 422 the client gets.
+    """
+    from app.services import audit  # imported here: audit depends on this module
+
+    route = request.scope.get("route")
+    try:
+        audit.record(
+            request.app.state.repository,
+            request,
+            action="request.rejected",
+            outcome="denied",
+            rule="input.schema_invalid",
+            details={
+                "method": request.method,
+                "route": getattr(route, "path", "unmatched"),
+                "fields": fields[:20],
+            },
+        )
+    except Exception:  # noqa: BLE001 - the client still needs its 422
+        logger.warning("could not audit rejected input request_id=%s", request_id_of(request))

@@ -1,7 +1,7 @@
 "use client";
 
 import { type FormEvent, useCallback, useEffect, useState } from "react";
-import { type SealedNotesLog, listSealedNotes, sealNote } from "@/lib/api";
+import { type SealedNotesLog, listSealedNotes, sealNote, shareInFlight } from "@/lib/api";
 
 type Props = {
   caseId: string;
@@ -32,7 +32,8 @@ export function NotesPanel({ caseId, evidenceId, canSealNote, csrfToken }: Props
 
   useEffect(() => {
     let cancelled = false;
-    listSealedNotes(caseId, evidenceId)
+    // Every read of sealed notes is audited, so a double mount must not send two.
+    shareInFlight(`notes:${caseId}:${evidenceId}`, () => listSealedNotes(caseId, evidenceId))
       .then((data) => {
         if (!cancelled) setLog(data);
       })

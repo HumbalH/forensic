@@ -18,6 +18,7 @@ from app.core.errors import ApiError, ErrorCode
 from app.repositories.base import CaseMemberRecord, CaseRecord, DuplicateRecord
 from app.services import audit
 from security_engine.policy import Permission as P
+from security_engine.text_validation import validate_free_text
 
 router = APIRouter(tags=["cases"])
 
@@ -63,33 +64,48 @@ def create_case(
     principal: Annotated[Principal, Depends(require_permission(P.CASE_CREATE))],
     repository: RepositoryDep,
 ) -> CaseOut:
+    title_check = validate_free_text(body.title, "case title", min_length=1, max_length=200)
+    if not title_check.ok:
+        raise audit.reject(
+            repository, request, principal,
+            action="case.create", rule=title_check.rule, message=title_check.reason,
+            details={"case_number": body.case_number},
+        )
     try:
         case = repository.create_case(body.case_number, body.title, principal.user_id)
-        # If creator is analyst, automatically grant analyst membership on this case
-        if principal.role == "analyst":
-            repository.add_case_member(case.id, principal.user_id, "analyst", principal.user_id)
-
-        audit.record(
-            repository,
-            request,
-            action="case.create",
-            outcome="success",
-            actor_user_id=principal.user_id,
-            actor_role=principal.role,
-            target_type="case",
-            target_id=str(case.id),
-            details={"case_number": case.case_number, "title": case.title},
-        )
-        return CaseOut(
-            id=case.id,
-            case_number=case.case_number,
-            title=case.title,
-            status=case.status,
-            created_by=case.created_by,
-            created_at=case.created_at,
-        )
     except DuplicateRecord:
-        raise ApiError(400, ErrorCode.BAD_REQUEST, f"Case number '{body.case_number}' already exists.")
+        raise audit.reject(
+            repository, request, principal,
+            action="case.create", rule="case.number_taken",
+            message=f"Case number '{body.case_number}' already exists.",
+            status=409, code=ErrorCode.CONFLICT,
+            details={"case_number": body.case_number},
+        ) from None
+
+    # An analyst who opens a case works on it, so they join it as its first analyst.
+    if principal.role == "analyst":
+        repository.add_case_member(case.id, principal.user_id, "analyst", principal.user_id)
+
+    audit.record(
+        repository,
+        request,
+        action="case.create",
+        outcome="success",
+        actor_user_id=principal.user_id,
+        actor_role=principal.role,
+        target_type="case",
+        target_id=str(case.id),
+        rule="case.created",
+        details={"case_number": case.case_number, "title": case.title},
+    )
+    return CaseOut(
+        id=case.id,
+        case_number=case.case_number,
+        title=case.title,
+        status=case.status,
+        created_by=case.created_by,
+        created_at=case.created_at,
+    )
 
 
 @router.get("/cases")
@@ -147,33 +163,53 @@ def add_case_member(
     case_id: UUID,
     body: CaseMemberAddRequest,
     request: Request,
-    principal: Annotated[Principal, Depends(require_case_permission(P.CASE_CREATE))],
+    principal: Annotated[Principal, Depends(require_case_permission(P.CASE_MANAGE_MEMBERS))],
     repository: RepositoryDep,
 ) -> CaseMemberOut:
+    def refuse(rule: str, message: str, status: int = 422, code: ErrorCode | None = None):
+        return audit.reject(
+            repository, request, principal,
+            action="case.member_add", rule=rule, message=message, status=status, code=code,
+            target_type="case", target_id=str(case_id),
+            details={"member_user_id": str(body.user_id), "role": body.role},
+        )
+
+    if repository.get_case(case_id) is None:
+        raise refuse("case.not_found", "Case not found.", 404, ErrorCode.NOT_FOUND)
     target_user = repository.get_user_by_id(body.user_id)
     if not target_user or not target_user.is_active:
-        raise ApiError(404, ErrorCode.NOT_FOUND, "User not found.")
+        raise refuse("case.member_unavailable", "User not found.", 404, ErrorCode.NOT_FOUND)
     if target_user.role == "admin":
         # Admins already see every case; membership would not change their rights.
-        raise ApiError(422, ErrorCode.VALIDATION_FAILED, "Administrators are not added to cases.")
+        raise refuse("case.member_is_admin", "Administrators are not added to cases.")
     if target_user.role == "viewer" and body.role != "viewer":
-        raise ApiError(
-            422,
-            ErrorCode.VALIDATION_FAILED,
-            "A viewer account can only be a viewer on a case.",
+        raise refuse("case.viewer_role_only", "A viewer account can only be a viewer on a case.")
+
+    previous_role = repository.get_case_role(case_id, body.user_id)
+    if previous_role == body.role:
+        raise refuse(
+            "case.member_exists",
+            f"{target_user.username} is already {body.role} on this case.",
+            409,
+            ErrorCode.CONFLICT,
         )
 
     repository.add_case_member(case_id, body.user_id, body.role, principal.user_id)
     audit.record(
         repository,
         request,
-        action="case.member_add",
+        action="case.member_add" if previous_role is None else "case.member_role_change",
         outcome="success",
         actor_user_id=principal.user_id,
         actor_role=principal.role,
         target_type="case",
         target_id=str(case_id),
-        details={"member_user_id": str(body.user_id), "role": body.role},
+        rule="case.member_added" if previous_role is None else "case.member_role_changed",
+        details={
+            "member_user_id": str(body.user_id),
+            "role": body.role,
+            "previous_role": previous_role,
+        },
     )
     return CaseMemberOut(
         case_id=case_id,
@@ -181,4 +217,3 @@ def add_case_member(
         username=target_user.username,
         role=body.role,
     )
-

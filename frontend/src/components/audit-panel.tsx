@@ -7,6 +7,7 @@ import {
   AUDIT_EXPORT_URL,
   type ChainVerification,
   listAuditEvents,
+  shareInFlight,
   verifyAuditChain,
 } from "@/lib/api";
 
@@ -58,7 +59,10 @@ export function AuditPanel() {
 
   useEffect(() => {
     let cancelled = false;
-    listAuditEvents({ limit: PAGE_SIZE, action: action || undefined })
+    // audit.read is logged per request, so a double mount must not send two.
+    shareInFlight(`audit:${action}`, () =>
+      listAuditEvents({ limit: PAGE_SIZE, action: action || undefined }),
+    )
       .then((page) => {
         if (cancelled) return;
         setEntries(page);

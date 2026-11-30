@@ -164,9 +164,11 @@ All under `/api/v1`. Everything except `/health*` and `POST /auth/login` needs a
 | Method and path | Permission |
 | --- | --- |
 | `POST /auth/login`, `POST /auth/logout`, `GET /auth/me` | none / session |
-| `GET /cases`, `POST /cases`, `GET /cases/{id}`, `POST /cases/{id}/members` | `case:read` / `case:create` |
+| `GET /cases`, `POST /cases`, `GET /cases/{id}` | `case:read` / `case:create` |
+| `POST /cases/{id}/members` | `case:manage_members` (admin only) |
 | `GET, POST /cases/{id}/evidence` | `evidence:read` / `evidence:upload` |
 | `PUT /cases/{id}/evidence/{eid}/chunks/{n}`, `POST …/finalize` | `evidence:upload` |
+| `GET …/manifest` | `evidence:read` |
 | `POST …/verify` | `evidence:verify` |
 | `GET, POST …/custody` | `custody:read` / `custody:transfer` |
 | `GET, POST …/notes` | `note:read` / `note:seal` |

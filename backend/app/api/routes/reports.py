@@ -43,10 +43,17 @@ def _usernames(repository: Repository) -> Any:
     return lookup
 
 
-def build_report(repository: Repository, case_id: UUID, principal: Principal) -> dict[str, Any]:
+def build_report(
+    repository: Repository, case_id: UUID, principal: Principal, request: Request
+) -> dict[str, Any]:
     case = repository.get_case(case_id)
     if not case:
-        raise ApiError(404, ErrorCode.NOT_FOUND, "Case not found.")
+        # Only reachable by an admin (members always have a case); logged like any refusal.
+        raise audit.reject(
+            repository, request, principal,
+            action="report.export", rule="case.not_found", message="Case not found.",
+            status=404, code=ErrorCode.NOT_FOUND, target_type="case", target_id=str(case_id),
+        )
 
     username = _usernames(repository)
     items = []
@@ -212,7 +219,7 @@ def export_report(
     repository: RepositoryDep,
     format: Annotated[Literal["json", "html", "pdf"], Query()] = "json",
 ) -> Any:
-    report = build_report(repository, case_id, principal)
+    report = build_report(repository, case_id, principal, request)
 
     audit.record(
         repository,

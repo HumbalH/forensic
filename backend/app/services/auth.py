@@ -58,13 +58,17 @@ def login(
     request: Request,
     username: str,
     password: str,
+    ip_limiter: FailureLimiter | None = None,
 ) -> LoginResult:
     # The submitted name is only ever stored as a fingerprint, because people
     # sometimes type their password into the username box.
     username_ref = {"username_fingerprint": fingerprint(username)}
     limit_key = f"{username}|{client_ip(request)}"
+    ip_key = f"ip|{client_ip(request)}"
 
     limit = limiter.status(limit_key)
+    if limit.allowed and ip_limiter is not None:
+        limit = ip_limiter.status(ip_key)
     if not limit.allowed:
         audit.record(
             repository,
@@ -86,6 +90,8 @@ def login(
 
     if user is None:
         limiter.record_failure(limit_key)
+        if ip_limiter is not None:
+            ip_limiter.record_failure(ip_key)
         audit.record(
             repository,
             request,

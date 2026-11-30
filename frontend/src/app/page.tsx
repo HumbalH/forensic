@@ -137,6 +137,35 @@ export default function DashboardPage() {
     };
   }, [selectedCaseId]);
 
+  // Other users change things this page has already loaded: an admin adds a member,
+  // another analyst hands evidence back. Re-fetch when the user returns to the
+  // window so the recipient list and custodian are not stale. A failed refresh
+  // keeps what is on screen rather than blanking it.
+  useEffect(() => {
+    if (!session) return;
+    function handleFocus() {
+      if (document.visibilityState !== "visible") return;
+      void refreshCases();
+      if (!selectedCaseId) return;
+      getCase(selectedCaseId).then(
+        (detail) => setCurrentCase((current) => (current && current.id !== detail.id ? current : detail)),
+        () => {},
+      );
+      listEvidence(selectedCaseId).then((list) => {
+        setEvidenceList(list);
+        setSelectedEvidenceId((current) =>
+          current && list.some((e) => e.id === current) ? current : (list[0]?.id ?? null),
+        );
+      }, () => {});
+    }
+    window.addEventListener("focus", handleFocus);
+    document.addEventListener("visibilitychange", handleFocus);
+    return () => {
+      window.removeEventListener("focus", handleFocus);
+      document.removeEventListener("visibilitychange", handleFocus);
+    };
+  }, [session, selectedCaseId, refreshCases]);
+
   async function handleSignOut() {
     if (!session) return;
     try {
