@@ -4,7 +4,7 @@ Evidence intake and chain-of-custody portal. It preserves hashes, custody events
 
 ## Status
 
-All seven functional requirements from Proposal 45 are built and enforced on the server. 328 automated tests pass, and all 11 cases in the live evaluation pass ([results](docs/evaluation/RESULTS.md)).
+All seven functional requirements from Proposal 45 are built and enforced on the server. 371 automated tests pass, and all 11 cases in the live evaluation pass ([results](docs/evaluation/RESULTS.md)).
 
 | Requirement | Where |
 | --- | --- |

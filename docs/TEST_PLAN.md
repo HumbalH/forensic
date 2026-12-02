@@ -1,6 +1,6 @@
 # Test plan and results
 
-Three layers of tests, from fastest to most realistic. The proposal's acceptance bar is 80% of automated tests passing with no open critical authorisation, injection, secret-exposure or unsafe-file-handling defects. Current state: 328 of 328 automated tests pass and 11 of 11 evaluation cases pass.
+Three layers of tests, from fastest to most realistic. The proposal's acceptance bar is 80% of automated tests passing with no open critical authorisation, injection, secret-exposure or unsafe-file-handling defects. Current state: 371 of 371 automated tests pass and 11 of 11 evaluation cases pass.
 
 ## 1. Unit and API tests (no database)
 

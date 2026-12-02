@@ -8,7 +8,7 @@ Team: _add member names and roles (A: backend/data/auth, B: security engine/eval
 
 Digital evidence is only useful if a reviewer can show that the file in front of them is the one that was collected, and can name everyone who held it in between. ForensicVault is a local web application that takes evidence in, seals it with SHA-256, records every hand-off in a hash-chained custody log, keeps analysts' notes tamper-evident, and produces a report whose verdict is recomputed from storage every time it is exported.
 
-All seven functional requirements are implemented and enforced on the server. The work is backed by 328 automated tests (all pass) and 11 live evaluation cases, which also all pass. Each claim below links to the test or result that supports it.
+All seven functional requirements are implemented and enforced on the server. The work is backed by 371 automated tests (all pass) and 11 live evaluation cases, which also all pass. Each claim below links to the test or result that supports it.
 
 ## 2. Requirements coverage
 
@@ -67,7 +67,7 @@ Full details: [TEST_PLAN.md](TEST_PLAN.md) and [evaluation/RESULTS.md](evaluatio
 
 | Measure | Result |
 | --- | --- |
-| Automated tests | 328 / 328 pass (303 without a database, 25 more against PostgreSQL) |
+| Automated tests | 371 / 371 pass (346 without a database, 25 more against PostgreSQL) |
 | Mandatory evaluation cases T1–T6, T-final | 7 / 7 pass, plus T-config, T-history, T-rate and M-1 |
 | Adverse samples detected with the correct rule | 9 / 9 (4 on-disk tampers, 5 hostile intakes) |
 | False positives on clean samples | 0 / 40 verifications |
