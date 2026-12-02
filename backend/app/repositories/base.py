@@ -129,6 +129,49 @@ class PolicyConfigRecord:
 
 
 @dataclass(frozen=True)
+class VerificationRecord:
+    """One saved verification of an evidence item. Rows are append-only."""
+
+    id: UUID
+    evidence_id: UUID
+    verified_by: UUID
+    verified_by_username: str
+    verified_at: datetime
+    ok: bool
+    rule: str
+    reason: str
+    severity: str
+    confidence: str
+    recommended_action: str
+    recorded_sha256: str
+    calculated_sha256: str
+    checks: list[dict[str, Any]]
+    chunks_checked: int
+    duration_ms: float
+    engine_version: str
+
+
+@dataclass(frozen=True)
+class NewVerification:
+    """What a verification produced, before it is saved."""
+
+    evidence_id: UUID
+    verified_by: UUID
+    ok: bool
+    rule: str
+    reason: str
+    severity: str
+    confidence: str
+    recommended_action: str
+    recorded_sha256: str
+    calculated_sha256: str
+    checks: list[dict[str, Any]]
+    chunks_checked: int
+    duration_ms: float
+    engine_version: str
+
+
+@dataclass(frozen=True)
 class AuditEvent:
     occurred_at: datetime
     action: str
@@ -223,6 +266,17 @@ class Repository(Protocol):
     def get_manifest(self, evidence_id: UUID) -> dict[str, Any] | None: ...
 
     def reject_evidence(self, evidence_id: UUID, rule: str, reason: str) -> None: ...
+
+    # Verification history
+    def record_verification(self, result: NewVerification) -> VerificationRecord: ...
+
+    def list_verifications(self, evidence_id: UUID, limit: int = 50) -> list[VerificationRecord]:
+        """Newest first."""
+        ...
+
+    def latest_verifications_for_case(self, case_id: UUID) -> dict[UUID, VerificationRecord]:
+        """The most recent verification of each evidence item in the case."""
+        ...
 
     # Custody
     def append_custody_event(

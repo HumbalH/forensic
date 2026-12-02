@@ -114,7 +114,7 @@ def seal_note(
     evidence_id: UUID,
     body: NoteCreateRequest,
     request: Request,
-    principal: Annotated[Principal, Depends(require_case_permission(P.NOTE_SEAL))],
+    principal: Annotated[Principal, Depends(require_case_permission(P.NOTE_SEAL, rate_limit="note.seal"))],
     repository: RepositoryDep,
 ) -> SealedNoteOut:
     evidence_in_case(repository, request, principal, case_id, evidence_id)

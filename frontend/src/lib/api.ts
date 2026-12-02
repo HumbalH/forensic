@@ -47,6 +47,28 @@ export type CaseDetail = CaseItem & {
   members: CaseMember[];
 };
 
+export type Severity = "none" | "low" | "medium" | "high" | "critical";
+export type Confidence = "certain" | "high" | "low";
+
+// How serious an item's current state is and what to do about it. The server
+// derives it from fixed rules (backend/security_engine/assessment.py).
+export type Assessment = {
+  rule: string;
+  severity: Severity;
+  confidence: Confidence;
+  recommended_action: string;
+  basis: "verification" | "status";
+};
+
+export type VerificationSummary = {
+  id: string;
+  ok: boolean;
+  rule: string;
+  severity: Severity;
+  verified_at: string;
+  verified_by_username: string;
+};
+
 export type EvidenceItem = {
   id: string;
   case_id: string;
@@ -63,6 +85,8 @@ export type EvidenceItem = {
   sealed_at: string | null;
   rejection_rule?: string | null;
   rejection_reason?: string | null;
+  assessment?: Assessment | null;
+  last_verification?: VerificationSummary | null;
 };
 
 export type CustodyEvent = {
@@ -135,6 +159,32 @@ export type EvidenceVerification = {
   checks: VerificationCheck[];
   engine_version: string;
   duration_ms: number;
+  id: string | null;
+  verified_at: string | null;
+  verified_by_username: string | null;
+  severity: Severity;
+  confidence: Confidence;
+  recommended_action: string;
+};
+
+// One saved verify run, as kept in the item's history.
+export type VerificationHistoryItem = {
+  id: string;
+  evidence_id: string;
+  verified_at: string;
+  verified_by_username: string;
+  ok: boolean;
+  rule: string;
+  reason: string;
+  severity: Severity;
+  confidence: Confidence;
+  recommended_action: string;
+  recorded_sha256: string;
+  calculated_sha256: string;
+  checks: VerificationCheck[];
+  chunks_checked: number;
+  duration_ms: number;
+  engine_version: string;
 };
 
 export type PolicyConfig = {
@@ -369,6 +419,13 @@ export function getEvidenceManifest(
   evidenceId: string,
 ): Promise<EvidenceManifest> {
   return request(`/cases/${caseId}/evidence/${evidenceId}/manifest`);
+}
+
+export function listVerifications(
+  caseId: string,
+  evidenceId: string,
+): Promise<VerificationHistoryItem[]> {
+  return request(`/cases/${caseId}/evidence/${evidenceId}/verifications`);
 }
 
 // Custody

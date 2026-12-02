@@ -37,7 +37,7 @@ class UserOut(BaseModel):
 def create_user(
     body: UserCreateRequest,
     request: Request,
-    principal: Annotated[Principal, Depends(require_permission(P.USER_MANAGE))],
+    principal: Annotated[Principal, Depends(require_permission(P.USER_MANAGE, rate_limit="user.create"))],
     repository: RepositoryDep,
 ) -> UserOut:
     # Only the username and role are logged on refusal; never the password.

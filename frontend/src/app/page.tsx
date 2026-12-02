@@ -6,6 +6,8 @@ import { AuditPanel } from "@/components/audit-panel";
 import { CaseSelector } from "@/components/case-selector";
 import { EvidenceDetail } from "@/components/evidence-detail";
 import { EvidenceIntake } from "@/components/evidence-intake";
+import { AssessmentBadge, SEVERITY_ORDER, severityLabel } from "@/components/severity-badge";
+import { TabPanel, Tabs } from "@/components/tabs";
 import {
   ApiRequestError,
   type CaseDetail as CaseDetailType,
@@ -19,6 +21,7 @@ import {
   navigateAcrossAuthBoundary,
   reportUrl,
   type SessionInfo,
+  type Severity,
 } from "@/lib/api";
 
 const ROLE_BADGES: Record<string, { label: string; class: string }> = {
@@ -48,6 +51,7 @@ export default function DashboardPage() {
   const [selectedEvidenceId, setSelectedEvidenceId] = useState<string | null>(null);
   const [evidenceQuery, setEvidenceQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState<"all" | EvidenceItem["status"]>("all");
+  const [severityFilter, setSeverityFilter] = useState<"all" | "attention" | Severity>("all");
 
   const [activeTab, setActiveTab] = useState<"evidence" | "audit" | "admin">("evidence");
 
@@ -178,7 +182,7 @@ export default function DashboardPage() {
 
   if (error) {
     return (
-      <main className="flex flex-1 items-center justify-center px-4">
+      <main id="main" className="flex flex-1 items-center justify-center px-4">
         <p role="alert" className="text-sm text-red-700 dark:text-red-400">
           {error}
         </p>
@@ -188,9 +192,12 @@ export default function DashboardPage() {
 
   if (!session) {
     return (
-      <main className="flex flex-1 items-center justify-center px-4">
-        <div className="flex items-center gap-2 text-sm text-zinc-500">
-          <span className="h-4 w-4 animate-spin rounded-full border-2 border-emerald-500 border-t-transparent"></span>
+      <main id="main" className="flex flex-1 items-center justify-center px-4">
+        <div role="status" className="flex items-center gap-2 text-sm text-zinc-600 dark:text-zinc-400">
+          <span
+            aria-hidden="true"
+            className="h-4 w-4 animate-spin rounded-full border-2 border-emerald-500 border-t-transparent"
+          ></span>
           <span>Loading ForensicVault Environment…</span>
         </div>
       </main>
@@ -210,13 +217,25 @@ export default function DashboardPage() {
 
   const selectedEvidence = evidenceList.find((e) => e.id === selectedEvidenceId) || null;
   const query = evidenceQuery.trim().toLowerCase();
-  const visibleEvidence = evidenceList.filter(
-    (ev) =>
-      (statusFilter === "all" || ev.status === statusFilter) &&
-      (!query ||
-        ev.original_filename.toLowerCase().includes(query) ||
-        (ev.sha256 ?? "").startsWith(query)),
-  );
+  const severityOf = (ev: EvidenceItem): Severity => ev.assessment?.severity ?? "none";
+  const visibleEvidence = evidenceList
+    .filter(
+      (ev) =>
+        (statusFilter === "all" || ev.status === statusFilter) &&
+        (severityFilter === "all" ||
+          (severityFilter === "attention" ? severityOf(ev) !== "none" : severityOf(ev) === severityFilter)) &&
+        (!query ||
+          ev.original_filename.toLowerCase().includes(query) ||
+          (ev.sha256 ?? "").startsWith(query)),
+    )
+    // Worst first, so anything that needs action is at the top of the locker.
+    .sort((a, b) => SEVERITY_ORDER.indexOf(severityOf(a)) - SEVERITY_ORDER.indexOf(severityOf(b)));
+  const severityCounts = SEVERITY_ORDER.filter((s) => s !== "none")
+    .map((s) => ({ severity: s, count: evidenceList.filter((ev) => severityOf(ev) === s).length }))
+    .filter((c) => c.count > 0);
+  const unverifiedCount = evidenceList.filter(
+    (ev) => ev.assessment?.rule === "evidence.not_verified",
+  ).length;
   const roleBadge = ROLE_BADGES[user.role] || {
     label: user.role,
     class: "bg-zinc-100 text-zinc-800",
@@ -228,14 +247,17 @@ export default function DashboardPage() {
       <header className="sticky top-0 z-30 border-b border-zinc-200/80 bg-white/80 backdrop-blur-md dark:border-zinc-800/80 dark:bg-[#0c0d0e]/80">
         <div className="mx-auto flex w-full max-w-7xl items-center justify-between gap-4 px-6 py-3.5">
           <div className="flex items-center gap-3">
-            <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-emerald-600 text-white font-bold text-sm shadow-[0_0_12px_rgba(16,185,129,0.4)]">
+            <div
+              aria-hidden="true"
+              className="flex h-8 w-8 items-center justify-center rounded-lg bg-emerald-600 text-white font-bold text-sm shadow-[0_0_12px_rgba(16,185,129,0.4)]"
+            >
               FV
             </div>
-            <div>
-              <span className="font-bold tracking-tight text-sm text-zinc-900 dark:text-zinc-100">
+            <div className="flex items-baseline">
+              <h1 className="font-bold tracking-tight text-sm text-zinc-900 dark:text-zinc-100">
                 ForensicVault
-              </span>
-              <span className="ml-2 font-mono text-[10px] text-zinc-400">
+              </h1>
+              <span className="ml-2 font-mono text-[10px] text-zinc-600 dark:text-zinc-400">
                 PORTAL v2026.1
               </span>
             </div>
@@ -248,7 +270,8 @@ export default function DashboardPage() {
               >
                 {roleBadge.label}
               </span>
-              <span className="text-xs text-zinc-500 font-mono">
+              <span className="text-xs text-zinc-600 font-mono dark:text-zinc-400">
+                <span className="sr-only">Signed in as </span>
                 {user.username}
               </span>
             </div>
@@ -264,54 +287,35 @@ export default function DashboardPage() {
       </header>
 
       {/* Main Content Area */}
-      <main className="mx-auto w-full max-w-7xl flex-1 space-y-6 px-6 py-6">
+      <main id="main" className="mx-auto w-full max-w-7xl flex-1 space-y-6 px-6 py-6">
         {/* Navigation Tabs */}
-        <div className="flex items-center justify-between border-b border-zinc-200 dark:border-zinc-800">
-          <div className="flex gap-4">
-            <button
-              type="button"
-              onClick={() => setActiveTab("evidence")}
-              className={`border-b-2 pb-2.5 text-xs font-semibold uppercase tracking-wider transition-all ${
-                activeTab === "evidence"
-                  ? "border-emerald-500 text-emerald-600 dark:text-emerald-400"
-                  : "border-transparent text-zinc-500 hover:text-zinc-700 dark:hover:text-zinc-300"
-              }`}
-            >
-              Investigations &amp; Evidence
-            </button>
-            {canReadAudit && (
-              <button
-                type="button"
-                onClick={() => setActiveTab("audit")}
-                className={`border-b-2 pb-2.5 text-xs font-semibold uppercase tracking-wider transition-all ${
-                  activeTab === "audit"
-                    ? "border-emerald-500 text-emerald-600 dark:text-emerald-400"
-                    : "border-transparent text-zinc-500 hover:text-zinc-700 dark:hover:text-zinc-300"
-                }`}
-              >
-                System Audit Trail (FR-6)
-              </button>
-            )}
-            {canAdminister && (
-              <button
-                type="button"
-                onClick={() => setActiveTab("admin")}
-                className={`border-b-2 pb-2.5 text-xs font-semibold uppercase tracking-wider transition-all ${
-                  activeTab === "admin"
-                    ? "border-emerald-500 text-emerald-600 dark:text-emerald-400"
-                    : "border-transparent text-zinc-500 hover:text-zinc-700 dark:hover:text-zinc-300"
-                }`}
-              >
-                Administration
-              </button>
-            )}
-          </div>
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-200 dark:border-zinc-800">
+          <Tabs
+            prefix="dashboard"
+            label="Dashboard sections"
+            active={activeTab}
+            onChange={setActiveTab}
+            className="flex gap-4"
+            tabs={[
+              { id: "evidence" as const, label: "Investigations & Evidence" },
+              ...(canReadAudit ? [{ id: "audit" as const, label: "System Audit Trail (FR-6)" }] : []),
+              ...(canAdminister ? [{ id: "admin" as const, label: "Administration" }] : []),
+            ]}
+            tabClassName={(selected) =>
+              `border-b-2 pb-2.5 text-xs font-semibold uppercase tracking-wider transition-all ${
+                selected
+                  ? "border-emerald-500 text-emerald-700 dark:text-emerald-400"
+                  : "border-transparent text-zinc-600 hover:text-zinc-800 dark:text-zinc-400 dark:hover:text-zinc-200"
+              }`
+            }
+          />
 
-          <div className="pb-2 text-[11px] text-zinc-400">
+          <div className="pb-2 text-[11px] text-zinc-600 dark:text-zinc-400">
             Enforced by Server-Side RBAC &middot; Zero Client Trusts
           </div>
         </div>
 
+        <TabPanel prefix="dashboard" id={activeTab}>
         {activeTab === "evidence" ? (
           <div className="space-y-6">
             {/* Case Selector Banner */}
@@ -352,6 +356,9 @@ export default function DashboardPage() {
                               }
                             >
                               {format === "html" ? "Report" : format.toUpperCase()}
+                              <span className="sr-only">
+                                {format === "html" ? " (HTML)" : " report"}, opens in a new tab
+                              </span>
                             </a>
                           ))}
                         </div>
@@ -363,7 +370,7 @@ export default function DashboardPage() {
                     </h2>
 
                     <div className="mt-3 flex flex-wrap gap-1.5">
-                      <span className="text-[11px] font-medium text-zinc-500">
+                      <span className="text-[11px] font-medium text-zinc-600 dark:text-zinc-400">
                         Assigned Members:
                       </span>
                       {currentCase.members.map((m) => (
@@ -389,11 +396,26 @@ export default function DashboardPage() {
                   {/* Evidence Items List */}
                   <div className="rounded-xl border border-zinc-200/80 bg-white/50 p-5 shadow-sm backdrop-blur dark:border-zinc-800/80 dark:bg-zinc-900/50">
                     <h3 className="text-sm font-semibold tracking-tight text-zinc-900 dark:text-zinc-100">
-                      Case Evidence Locker ({visibleEvidence.length}
-                      {visibleEvidence.length !== evidenceList.length && ` of ${evidenceList.length}`})
+                      Case Evidence Locker
                     </h3>
+                    <p aria-live="polite" className="mt-0.5 text-xs text-zinc-600 dark:text-zinc-400">
+                      Showing {visibleEvidence.length}
+                      {visibleEvidence.length !== evidenceList.length && ` of ${evidenceList.length}`}{" "}
+                      item{evidenceList.length === 1 ? "" : "s"}
+                    </p>
+                    <p className="mt-1 text-xs text-zinc-700 dark:text-zinc-300">
+                      {severityCounts.length === 0 ? (
+                        <>No items need attention.</>
+                      ) : (
+                        <>
+                          <span className="font-semibold">Needs attention:</span>{" "}
+                          {severityCounts.map((c) => `${c.count} ${severityLabel(c.severity).toLowerCase()}`).join(", ")}
+                        </>
+                      )}
+                      {unverifiedCount > 0 && ` · ${unverifiedCount} sealed but not verified yet`}
+                    </p>
 
-                    <div className="mt-3 flex gap-2">
+                    <div className="mt-3 flex flex-wrap gap-2">
                       <label htmlFor="evidence-search" className="sr-only">
                         Search evidence by name or SHA-256 prefix
                       </label>
@@ -403,7 +425,7 @@ export default function DashboardPage() {
                         value={evidenceQuery}
                         onChange={(e) => setEvidenceQuery(e.target.value)}
                         placeholder="Filter by name or SHA-256 prefix"
-                        className="min-w-0 flex-1 rounded border border-zinc-300 bg-white px-2 py-1 text-xs outline-none focus:border-zinc-900 dark:border-zinc-700 dark:bg-zinc-900"
+                        className="min-w-0 flex-1 rounded border border-zinc-300 bg-white px-2 py-1 text-xs focus:border-zinc-900 dark:border-zinc-700 dark:bg-zinc-900"
                       />
                       <label htmlFor="evidence-status" className="sr-only">
                         Filter by status
@@ -419,11 +441,28 @@ export default function DashboardPage() {
                         <option value="uploading">Uploading</option>
                         <option value="rejected">Rejected</option>
                       </select>
+                      <label htmlFor="evidence-severity" className="sr-only">
+                        Filter by severity
+                      </label>
+                      <select
+                        id="evidence-severity"
+                        value={severityFilter}
+                        onChange={(e) => setSeverityFilter(e.target.value as typeof severityFilter)}
+                        className="rounded border border-zinc-300 bg-white px-2 py-1 text-xs dark:border-zinc-700 dark:bg-zinc-900"
+                      >
+                        <option value="all">Any severity</option>
+                        <option value="attention">Needs attention</option>
+                        {SEVERITY_ORDER.map((s) => (
+                          <option key={s} value={s}>
+                            {severityLabel(s)}
+                          </option>
+                        ))}
+                      </select>
                     </div>
 
                     <div className="mt-3 divide-y divide-zinc-100 dark:divide-zinc-800/60">
                       {visibleEvidence.length === 0 ? (
-                        <p className="py-4 text-xs text-zinc-500 italic">
+                        <p className="py-4 text-xs text-zinc-600 italic dark:text-zinc-400">
                           {evidenceList.length === 0
                             ? "No evidence has been taken in for this case yet."
                             : "No evidence matches the filter."}
@@ -436,25 +475,30 @@ export default function DashboardPage() {
                               key={ev.id}
                               type="button"
                               onClick={() => setSelectedEvidenceId(ev.id)}
-                              className={`w-full py-3 text-left transition-colors flex items-center justify-between ${
-                                isSelected ? "opacity-100" : "opacity-80 hover:opacity-100"
+                              aria-current={isSelected ? "true" : undefined}
+                              className={`flex w-full items-center justify-between gap-2 border-l-4 py-3 pl-2 pr-1 text-left transition-colors ${
+                                isSelected
+                                  ? "border-emerald-600 bg-emerald-50/60 dark:border-emerald-400 dark:bg-emerald-950/20"
+                                  : "border-transparent hover:bg-zinc-50 dark:hover:bg-zinc-800/40"
                               }`}
                             >
                               <div>
                                 <div className="text-xs font-semibold text-zinc-900 dark:text-zinc-100">
                                   {ev.original_filename}
                                 </div>
-                                <div className="mt-0.5 font-mono text-[10px] text-zinc-500">
+                                <div className="mt-0.5 font-mono text-[10px] text-zinc-600 dark:text-zinc-400">
                                   {(ev.declared_size_bytes / 1024).toFixed(1)} KB &middot; {ev.media_type}
                                 </div>
                                 {ev.status === "rejected" && ev.rejection_rule && (
-                                  <div className="mt-0.5 font-mono text-[10px] text-red-600 dark:text-red-400">
+                                  <div className="mt-0.5 font-mono text-[10px] text-red-700 dark:text-red-400">
                                     {ev.rejection_rule}
                                   </div>
                                 )}
                               </div>
+                              <span className="flex shrink-0 flex-col items-end gap-1">
+                              {ev.assessment && <AssessmentBadge assessment={ev.assessment} />}
                               <span
-                                className={`rounded-full px-2 py-0.5 text-[9px] font-bold uppercase tracking-wider ${
+                                className={`rounded-full px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider ${
                                   ev.status === "sealed"
                                     ? "bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300"
                                     : ev.status === "rejected"
@@ -462,7 +506,9 @@ export default function DashboardPage() {
                                       : "bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300"
                                 }`}
                               >
+                                <span className="sr-only">Status: </span>
                                 {ev.status}
+                              </span>
                               </span>
                             </button>
                           );
@@ -481,6 +527,7 @@ export default function DashboardPage() {
                       caseId={currentCase.id}
                       currentUserId={user.id}
                       onCustodyChanged={refreshEvidence}
+                      onVerified={refreshEvidence}
                       canVerify={canVerifyEvidence}
                       canReadNotes={canReadNotes}
                       canSealNotes={canSealNotes}
@@ -488,14 +535,14 @@ export default function DashboardPage() {
                       caseMembers={currentCase.members}
                     />
                   ) : (
-                    <div className="flex h-64 items-center justify-center rounded-xl border border-dashed border-zinc-200 dark:border-zinc-800 text-xs text-zinc-400">
+                    <div className="flex h-64 items-center justify-center rounded-xl border border-dashed border-zinc-200 dark:border-zinc-800 text-xs text-zinc-600 dark:text-zinc-400">
                       Select an evidence item to review custody and sealed notes.
                     </div>
                   )}
                 </div>
               </div>
             ) : (
-              <div className="flex h-64 items-center justify-center rounded-xl border border-dashed border-zinc-200 dark:border-zinc-800 text-xs text-zinc-400">
+              <div className="flex h-64 items-center justify-center rounded-xl border border-dashed border-zinc-200 dark:border-zinc-800 text-xs text-zinc-600 dark:text-zinc-400">
                 {cases.length === 0
                   ? "Create a case to start your digital investigation."
                   : "Select an investigation case above."}
@@ -517,6 +564,7 @@ export default function DashboardPage() {
             }}
           />
         )}
+        </TabPanel>
       </main>
     </div>
   );

@@ -24,11 +24,13 @@ from app.repositories.base import (
     CustodyRecord,
     DuplicateRecord,
     EvidenceRecord,
+    NewVerification,
     PolicyConfigRecord,
     RepositoryUnavailable,
     SealedNoteRecord,
     SessionRecord,
     UserRecord,
+    VerificationRecord,
 )
 from security_engine.audit_chain import compute_entry_hash
 from security_engine.canonical import canonical_json
@@ -472,6 +474,81 @@ class PostgresRepository:
                 """,
                 (rule, reason, evidence_id),
             )
+
+    # ---------------------------------------------------------------------------
+    # Verification history
+    # ---------------------------------------------------------------------------
+
+    _VERIFICATION_SELECT = """
+        select v.id, v.evidence_id, v.verified_by, u.username as verified_by_username,
+               v.verified_at, v.ok, v.rule, v.reason, v.severity, v.confidence,
+               v.recommended_action, v.recorded_sha256, v.calculated_sha256, v.checks,
+               v.chunks_checked, v.duration_ms, v.engine_version
+        from forensicvault.verification_results v
+        join forensicvault.users u on u.id = v.verified_by
+    """
+
+    def record_verification(self, result: NewVerification) -> VerificationRecord:
+        with self._connection() as connection:
+            row = connection.execute(
+                """
+                insert into forensicvault.verification_results (
+                    evidence_id, verified_by, ok, rule, reason, severity, confidence,
+                    recommended_action, recorded_sha256, calculated_sha256, checks,
+                    chunks_checked, duration_ms, engine_version
+                )
+                values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                returning id
+                """,
+                (
+                    result.evidence_id,
+                    result.verified_by,
+                    result.ok,
+                    result.rule,
+                    result.reason,
+                    result.severity,
+                    result.confidence,
+                    result.recommended_action,
+                    result.recorded_sha256,
+                    result.calculated_sha256,
+                    Jsonb(result.checks),
+                    result.chunks_checked,
+                    result.duration_ms,
+                    result.engine_version,
+                ),
+            ).fetchone()
+            saved = connection.execute(
+                self._VERIFICATION_SELECT + " where v.id = %s", (row["id"],)
+            ).fetchone()
+        return VerificationRecord(**saved)
+
+    def list_verifications(self, evidence_id: UUID, limit: int = 50) -> list[VerificationRecord]:
+        with self._connection() as connection:
+            rows = connection.execute(
+                self._VERIFICATION_SELECT
+                + " where v.evidence_id = %s order by v.verified_at desc, v.id desc limit %s",
+                (evidence_id, limit),
+            ).fetchall()
+        return [VerificationRecord(**row) for row in rows]
+
+    def latest_verifications_for_case(self, case_id: UUID) -> dict[UUID, VerificationRecord]:
+        with self._connection() as connection:
+            rows = connection.execute(
+                """
+                select distinct on (v.evidence_id)
+                       v.id, v.evidence_id, v.verified_by, u.username as verified_by_username,
+                       v.verified_at, v.ok, v.rule, v.reason, v.severity, v.confidence,
+                       v.recommended_action, v.recorded_sha256, v.calculated_sha256, v.checks,
+                       v.chunks_checked, v.duration_ms, v.engine_version
+                from forensicvault.verification_results v
+                join forensicvault.users u on u.id = v.verified_by
+                join forensicvault.evidence e on e.id = v.evidence_id
+                where e.case_id = %s
+                order by v.evidence_id, v.verified_at desc, v.id desc
+                """,
+                (case_id,),
+            ).fetchall()
+        return {row["evidence_id"]: VerificationRecord(**row) for row in rows}
 
     # ---------------------------------------------------------------------------
     # Custody Events (FR-4)

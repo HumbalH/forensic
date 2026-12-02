@@ -1,6 +1,9 @@
 #!/usr/bin/env python3
 """ForensicVault evaluation runner (Proposal 45: T1-T6, T-final, plus measurements).
 
+Also checks the dashboard's verification history (T-history) and the per-user rate
+limits on sensitive actions (T-rate).
+
 Drives the real API over HTTP, exactly as the browser does, and writes
 docs/evaluation/results.json and docs/evaluation/RESULTS.md. Every result records
 its input, expected result, actual result, evidence and pass/fail status.
@@ -89,9 +92,10 @@ class Client:
         started = time.perf_counter()
         try:
             with self.opener.open(req, timeout=30) as resp:
-                status, content, ctype = resp.status, resp.read(), resp.headers.get("Content-Type", "")
+                status, content, resp_headers = resp.status, resp.read(), resp.headers
         except urllib.error.HTTPError as err:
-            status, content, ctype = err.code, err.read(), err.headers.get("Content-Type", "")
+            status, content, resp_headers = err.code, err.read(), err.headers
+        ctype = resp_headers.get("Content-Type", "")
         elapsed = (time.perf_counter() - started) * 1000
         payload = content
         if "json" in ctype:
@@ -99,7 +103,7 @@ class Client:
                 payload = json.loads(content)
             except ValueError:
                 pass
-        return Response(status, payload, content, elapsed)
+        return Response(status, payload, content, elapsed, dict(resp_headers.items()))
 
     def _call_large(self, path, method, body, headers):
         """Send an oversized body and still read the reply.
@@ -136,8 +140,9 @@ class Client:
 
 
 class Response:
-    def __init__(self, status, payload, raw, ms):
+    def __init__(self, status, payload, raw, ms, headers=None):
         self.status, self.payload, self.raw, self.ms = status, payload, raw, ms
+        self.headers = {k.lower(): v for k, v in (headers or {}).items()}
 
     @property
     def code(self):
@@ -400,6 +405,41 @@ def run(base_url: str, admin_user: str, admin_password: str, server: Server | No
         + f"; restored: ok={after_restore.get('ok')}",
         "; ".join(f"'{r.get('reason')}'" for _, _, r in tamper_cases),
         t1_ok and after_restore.get("ok") is True,
+    )
+
+    # --- T-history: every run is kept and the two newest can be compared --------------
+    history = analyst.call(f"/cases/{case_id}/evidence/{ev_id}/verifications")
+    runs = history.payload if history.status == 200 and isinstance(history.payload, list) else []
+    newest_first = [(h["ok"], h["severity"], h["rule"]) for h in runs[:6]]
+    expected_runs = [(True, "none", "evidence.hash_intact")] + [
+        (False, "critical", rule) for _, rule, _ in reversed(tamper_cases)
+    ] + [(True, "none", "evidence.hash_intact")]
+    listed = next(
+        (e for e in (analyst.call(f"/cases/{case_id}/evidence").payload or []) if e["id"] == ev_id), {}
+    )
+    actions_ok = all(h["recommended_action"] for h in runs[:6]) and any(
+        "re-acquire" in h["recommended_action"] for h in runs[1:5]
+    )
+    viewer_history = viewer.call(f"/cases/{case_id}/evidence/{ev_id}/verifications")
+    record(
+        "T-history",
+        "Verification history keeps every result with severity and recommended action",
+        "The T5 and T1 verifications of the same item, read back from its history as the analyst and the viewer",
+        "History lists every run newest first (clean, 4 tampers, clean); each tamper is critical with a "
+        "recommended action; the evidence list shows the latest assessment; viewers can read the history",
+        f"HTTP {history.status}, {len(runs)} runs: "
+        + ", ".join(f"{'PASS' if ok else 'FAIL'}/{sev}/{rule}" for ok, sev, rule in newest_first)
+        + f"; list assessment={listed.get('assessment', {}).get('severity')} "
+        f"basis={listed.get('assessment', {}).get('basis')}; viewer HTTP {viewer_history.status}",
+        f"newest action: '{runs[0]['recommended_action'] if runs else '-'}'; "
+        f"tamper action: '{runs[1]['recommended_action'] if len(runs) > 1 else '-'}'",
+        history.status == 200
+        and newest_first == expected_runs
+        and actions_ok
+        and listed.get("assessment", {}).get("basis") == "verification"
+        and listed.get("last_verification", {}).get("id") == runs[0]["id"]
+        and viewer_history.status == 200
+        and len(viewer_history.payload) == len(runs),
     )
 
     # --- T2: invalid custody transfers ----------------------------------------------
@@ -722,6 +762,48 @@ def run(base_url: str, admin_user: str, admin_password: str, server: Server | No
         f"verify latency server-side mean {metrics['verify_server_ms_mean']} ms, p95 {metrics['verify_server_ms_p95']} ms; "
         f"round trip mean {metrics['verify_round_trip_ms_mean']} ms, p95 {metrics['verify_round_trip_ms_p95']} ms",
         detected == total_adverse and not false_positives,
+    )
+
+    # --- T-rate: per-user limits on sensitive actions -------------------------------
+    # Last, so the burst can't slow down anything measured above. analyst2 exports
+    # reports of an empty case (cheap) until the server refuses.
+    spare = analyst2.call("/cases", "POST", {"case_number": f"EVAL-{run_id}-RL", "title": "Rate limit check"})
+    spare_report = f"/cases/{spare.payload['id']}/report"
+    accepted, refused = 0, None
+    for _ in range(500):
+        r = analyst2.call(spare_report)
+        if r.status == 429:
+            refused = r
+            break
+        accepted += r.status == 200
+    again = analyst2.call(spare_report)
+    other_user = analyst.call(f"/cases/{case_id}/report")
+    logged = [
+        e for e in audit_events(admin, "rate_limit.exceeded")
+        if e.get("actor_user_id") == accounts["analyst2"]["id"]
+        and (e.get("details") or {}).get("limited_action") == "report.export"
+    ]
+    retry_after = refused.headers.get("retry-after") if refused else None
+    record(
+        "T-rate",
+        "Sensitive actions are rate-limited per user",
+        f"analyst2 requests report exports of an empty case in a tight loop (up to 500); "
+        f"then a different analyst exports a report",
+        "After the per-user budget the server answers 429 RATE_LIMITED with Retry-After; further requests "
+        "stay refused; the first refusal is audited once as rate_limit.exceeded; other users are unaffected",
+        f"{accepted} accepted, then HTTP {refused.status if refused else 'none'} {refused.code if refused else ''} "
+        f"Retry-After={retry_after}; next request HTTP {again.status}; other analyst HTTP {other_user.status}; "
+        f"audit entries for this burst: {len(logged)}",
+        f"message: '{refused.message if refused else '-'}'; rule: {logged[0].get('rule') if logged else '-'}; "
+        f"limit {(logged[0].get('details') or {}).get('limit') if logged else '-'} per "
+        f"{(logged[0].get('details') or {}).get('window_seconds') if logged else '-'} s",
+        refused is not None
+        and refused.code == "RATE_LIMITED"
+        and retry_after is not None
+        and int(retry_after) >= 1
+        and again.status == 429
+        and other_user.status == 200
+        and len(logged) == 1,
     )
 
     return run_id, case_id

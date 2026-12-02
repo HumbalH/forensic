@@ -129,7 +129,7 @@ export function EvidenceIntake({ caseId, csrfToken, onUploaded }: Props) {
           <h3 className="text-sm font-semibold tracking-tight text-zinc-900 dark:text-zinc-100">
             Secure Evidence Intake (FR-2 & FR-3)
           </h3>
-          <p className="mt-0.5 text-xs text-zinc-500 dark:text-zinc-400">
+          <p className="mt-0.5 text-xs text-zinc-600 dark:text-zinc-400">
             Chunked upload with server-side magic-byte verification and SHA-256 manifest sealing.
           </p>
         </div>
@@ -189,7 +189,7 @@ export function EvidenceIntake({ caseId, csrfToken, onUploaded }: Props) {
         )}
 
         {error && (
-          <div className="mt-3 rounded-lg border border-red-200 bg-red-50 p-3 text-xs text-red-700 dark:border-red-900/50 dark:bg-red-950/20 dark:text-red-400">
+          <div role="alert" className="mt-3 rounded-lg border border-red-200 bg-red-50 p-3 text-xs text-red-700 dark:border-red-900/50 dark:bg-red-950/20 dark:text-red-400">
             <strong>Intake Rejected:</strong> {error}
           </div>
         )}
@@ -201,11 +201,11 @@ export function EvidenceIntake({ caseId, csrfToken, onUploaded }: Props) {
             </div>
             <div className="mt-2 space-y-1 font-mono text-[11px] text-zinc-700 dark:text-zinc-300">
               <div>
-                <span className="font-semibold text-zinc-500">File SHA-256:</span>{" "}
+                <span className="font-semibold text-zinc-600 dark:text-zinc-400">File SHA-256:</span>{" "}
                 <span className="break-all">{result.file_sha256}</span>
               </div>
               <div>
-                <span className="font-semibold text-zinc-500">Manifest SHA-256:</span>{" "}
+                <span className="font-semibold text-zinc-600 dark:text-zinc-400">Manifest SHA-256:</span>{" "}
                 <span className="break-all">{result.manifest_sha256}</span>
               </div>
             </div>

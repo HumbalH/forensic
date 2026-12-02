@@ -19,7 +19,7 @@ from app.repositories.base import Repository
 from app.services import audit
 from security_engine.credentials import hash_session_token, verify_csrf_token
 from security_engine.policy import Permission, PolicyDecision, decide, effective_case_role
-from security_engine.rate_limit import FailureLimiter
+from security_engine.rate_limit import ActionRateLimiter, FailureLimiter
 
 SESSION_COOKIE = "fv_session"
 CSRF_HEADER = "X-CSRF-Token"
@@ -126,22 +126,75 @@ def _deny(
     return forbidden()
 
 
-def require_permission(permission: Permission) -> Callable[..., Principal]:
-    """Require a system-wide permission, decided by the user's account role."""
+def enforce_rate_limit(
+    request: Request,
+    repository: Repository,
+    principal: Principal,
+    action: str,
+    target_type: str | None = None,
+    target_id: str | None = None,
+) -> None:
+    """Count this request against the user's budget for a sensitive action.
+
+    Runs after the role check, so a denied request is answered 403 and never uses up
+    the budget of someone allowed to act.
+    """
+    limiter: ActionRateLimiter = request.app.state.action_limiter
+    decision = limiter.hit(action, str(principal.user_id))
+    if decision.allowed:
+        return
+    if decision.first_refusal:
+        audit.record(
+            repository,
+            request,
+            action="rate_limit.exceeded",
+            outcome="denied",
+            actor_user_id=principal.user_id,
+            actor_role=principal.role,
+            target_type=target_type,
+            target_id=target_id,
+            rule=decision.rule,
+            details={
+                "limited_action": action,
+                "limit": decision.limit,
+                "window_seconds": decision.window_seconds,
+                "route": _route_of(request),
+            },
+        )
+    raise ApiError(
+        429,
+        ErrorCode.RATE_LIMITED,
+        f"Too many requests for this action. Try again in {decision.retry_after_seconds} seconds.",
+        headers={"Retry-After": str(decision.retry_after_seconds)},
+    )
+
+
+def require_permission(
+    permission: Permission, rate_limit: str | None = None
+) -> Callable[..., Principal]:
+    """Require a system-wide permission, decided by the user's account role.
+
+    With rate_limit, also count the request against that action's per-user budget.
+    """
 
     def check(request: Request, principal: PrincipalDep, repository: RepositoryDep) -> Principal:
         decision = decide(principal.role, permission)
         if not decision.allowed:
             raise _deny(repository, request, principal, permission, decision)
+        if rate_limit:
+            enforce_rate_limit(request, repository, principal, rate_limit)
         return principal
 
     return check
 
 
-def require_case_permission(permission: Permission) -> Callable[..., Principal]:
+def require_case_permission(
+    permission: Permission, rate_limit: str | None = None
+) -> Callable[..., Principal]:
     """Require a permission on the case in the URL, decided by the role on that case.
 
     Non-members and nonexistent cases get the same denial, so case IDs can't be probed.
+    With rate_limit, also count the request against that action's per-user budget.
     """
 
     def check(
@@ -158,6 +211,10 @@ def require_case_permission(permission: Permission) -> Callable[..., Principal]:
                 decision,
                 target_type="case",
                 target_id=str(case_id),
+            )
+        if rate_limit:
+            enforce_rate_limit(
+                request, repository, principal, rate_limit, target_type="case", target_id=str(case_id)
             )
         return principal
 

@@ -24,3 +24,29 @@ body {
   color: var(--foreground);
   font-family: Arial, Helvetica, sans-serif;
 }
+
+/* Accessibility. These sit outside Tailwind's layers on purpose: unlayered rules win
+   over layered utilities, so no component can hide the focus ring by accident. */
+
+/* Every keyboard-focusable control shows a clear focus ring (WCAG 2.4.7). */
+:focus-visible {
+  outline: 2px solid #047857;
+  outline-offset: 2px;
+}
+@media (prefers-color-scheme: dark) {
+  :focus-visible {
+    outline-color: #34d399;
+  }
+}
+
+/* Respect the operating system's reduced-motion setting (WCAG 2.3.3). */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

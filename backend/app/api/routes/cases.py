@@ -61,7 +61,7 @@ class CaseMemberAddRequest(BaseModel):
 def create_case(
     body: CaseCreateRequest,
     request: Request,
-    principal: Annotated[Principal, Depends(require_permission(P.CASE_CREATE))],
+    principal: Annotated[Principal, Depends(require_permission(P.CASE_CREATE, rate_limit="case.create"))],
     repository: RepositoryDep,
 ) -> CaseOut:
     title_check = validate_free_text(body.title, "case title", min_length=1, max_length=200)
@@ -163,7 +163,10 @@ def add_case_member(
     case_id: UUID,
     body: CaseMemberAddRequest,
     request: Request,
-    principal: Annotated[Principal, Depends(require_case_permission(P.CASE_MANAGE_MEMBERS))],
+    principal: Annotated[
+        Principal,
+        Depends(require_case_permission(P.CASE_MANAGE_MEMBERS, rate_limit="case.member_add")),
+    ],
     repository: RepositoryDep,
 ) -> CaseMemberOut:
     def refuse(rule: str, message: str, status: int = 422, code: ErrorCode | None = None):

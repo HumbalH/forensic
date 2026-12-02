@@ -88,6 +88,11 @@ def test_every_state_changing_route_needs_csrf(app, login):
         ("analyst1", "GET", f"{EVIDENCE}/notes", 200),
         ("viewer1", "GET", f"{EVIDENCE}/notes", 403),
         ("admin1", "GET", f"{EVIDENCE}/notes", 403),
+        # Verification history: anyone who can read the evidence.
+        ("viewer1", "GET", f"{EVIDENCE}/verifications", 200),
+        ("analyst1", "GET", f"{EVIDENCE}/verifications", 200),
+        ("admin1", "GET", f"{EVIDENCE}/verifications", 200),
+        ("analyst2", "GET", f"{EVIDENCE}/verifications", 403),
         # Reports: never a viewer.
         ("analyst1", "GET", f"{CASE}/report", 200),
         ("admin1", "GET", f"{CASE}/report", 200),

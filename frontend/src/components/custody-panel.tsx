@@ -120,7 +120,7 @@ export function CustodyPanel({
               {log.chain_intact ? "✓ Chain Intact" : "⚠ Chain Broken"}
             </span>
           )}
-          <span className="text-[11px] text-zinc-500">
+          <span className="text-[11px] text-zinc-600 dark:text-zinc-400">
             Held by <strong className="font-mono">{nameOf(currentCustodianId)}</strong>
             {isCurrentHolder && " (you)"}
           </span>
@@ -151,7 +151,7 @@ export function CustodyPanel({
               value={toUserId}
               onChange={(e) => setToUserId(e.target.value)}
               required
-              className="mt-1 w-full rounded border border-zinc-300 bg-white p-1.5 text-xs outline-none dark:border-zinc-700 dark:bg-zinc-900"
+              className="mt-1 w-full rounded border border-zinc-300 bg-white p-1.5 text-xs dark:border-zinc-700 dark:bg-zinc-900"
             >
               <option value="">Select recipient...</option>
               {recipients.map((m) => (
@@ -175,7 +175,7 @@ export function CustodyPanel({
               onChange={(e) => setReason(e.target.value)}
               placeholder="e.g. Handover for forensic memory extraction and analysis"
               required
-              className="mt-1 w-full rounded border border-zinc-300 bg-white p-1.5 text-xs outline-none dark:border-zinc-700 dark:bg-zinc-900"
+              className="mt-1 w-full rounded border border-zinc-300 bg-white p-1.5 text-xs dark:border-zinc-700 dark:bg-zinc-900"
             />
           </div>
 
@@ -191,12 +191,16 @@ export function CustodyPanel({
         </form>
       )}
 
-      {error && <p className="text-xs text-red-600 dark:text-red-400">{error}</p>}
+      {error && (
+        <p role="alert" className="text-xs text-red-700 dark:text-red-400">
+          {error}
+        </p>
+      )}
 
       {loading ? (
-        <p className="text-xs text-zinc-500">Loading custody events…</p>
+        <p className="text-xs text-zinc-600 dark:text-zinc-400">Loading custody events…</p>
       ) : !log || log.events.length === 0 ? (
-        <p className="text-xs text-zinc-500 italic">No custody events recorded yet.</p>
+        <p className="text-xs text-zinc-600 dark:text-zinc-400 italic">No custody events recorded yet.</p>
       ) : (
         <div className="relative border-l-2 border-zinc-200 pl-4 dark:border-zinc-800 space-y-4">
           {log.events.map((ev) => (
@@ -209,7 +213,7 @@ export function CustodyPanel({
                 <span className="rounded bg-zinc-100 px-1.5 py-0.5 text-[10px] font-semibold uppercase text-zinc-700 dark:bg-zinc-800 dark:text-zinc-300">
                   {ev.event_type}
                 </span>
-                <span className="text-[11px] text-zinc-500">
+                <span className="text-[11px] text-zinc-600 dark:text-zinc-400">
                   {new Date(ev.occurred_at).toLocaleString()}
                 </span>
               </div>
@@ -221,14 +225,14 @@ export function CustodyPanel({
                 {ev.reason}
               </p>
 
-              <div className="mt-1 font-mono text-[10px] text-zinc-500 space-y-0.5">
+              <div className="mt-1 font-mono text-[10px] text-zinc-600 dark:text-zinc-400 space-y-0.5">
                 <div>
-                  <span className="text-zinc-400">Event Hash:</span>{" "}
+                  <span className="text-zinc-600 dark:text-zinc-400">Event Hash:</span>{" "}
                   <span className="break-all">{ev.event_hash}</span>
                 </div>
                 {ev.previous_hash && (
                   <div>
-                    <span className="text-zinc-400">Prev Hash:</span>{" "}
+                    <span className="text-zinc-600 dark:text-zinc-400">Prev Hash:</span>{" "}
                     <span className="break-all">{ev.previous_hash}</span>
                   </div>
                 )}

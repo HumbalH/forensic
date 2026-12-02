@@ -4,7 +4,7 @@ Evidence intake and chain-of-custody portal. It preserves hashes, custody events
 
 ## Status
 
-All seven functional requirements from Proposal 45 are built and enforced on the server. 332 automated tests pass, and all 9 cases in the live evaluation pass ([results](docs/evaluation/RESULTS.md)).
+All seven functional requirements from Proposal 45 are built and enforced on the server. 328 automated tests pass, and all 11 cases in the live evaluation pass ([results](docs/evaluation/RESULTS.md)).
 
 | Requirement | Where |
 | --- | --- |
@@ -15,6 +15,9 @@ All seven functional requirements from Proposal 45 are built and enforced on the
 | FR-5 Sealed notes | `app/api/routes/notes.py`, `security_engine/notes.py` |
 | FR-6 Access audit | `app/api/routes/audit.py`, `security_engine/audit_chain.py` |
 | FR-7 Verification and PDF/JSON report | `app/api/routes/reports.py`, `app/services/pdf.py` |
+| Severity, recommended action, history | `security_engine/assessment.py`, `verification_results` table |
+| Rate limits on sensitive actions | `security_engine/rate_limit.py`, `app/api/deps.py` |
+| Accessibility | [docs/ACCESSIBILITY.md](docs/ACCESSIBILITY.md) |
 
 ## Documents
 
@@ -22,11 +25,12 @@ All seven functional requirements from Proposal 45 are built and enforced on the
 | --- | --- |
 | [Final report](docs/FINAL_REPORT.md) | Requirements coverage, design decisions, results, every claim linked to evidence |
 | [Architecture](docs/ARCHITECTURE.md) | Layers, data-flow diagram with trust boundaries, data model, result and audit formats, API |
-| [Threat model](docs/THREAT_MODEL.md) | 15 threats mapped to mitigations and tests |
+| [Threat model](docs/THREAT_MODEL.md) | 17 threats mapped to mitigations and tests |
 | [Test plan and results](docs/TEST_PLAN.md) | Test layers, evaluation cases, defects found and fixed |
 | [Evaluation results](docs/evaluation/RESULTS.md) | Latest run of `scripts/run_evaluations.py` |
 | [User and administrator guide](docs/USER_GUIDE.md) | Workflows per role, recovery, backups |
 | [Limitations and ethics](docs/LIMITATIONS_AND_ETHICS.md) | Known gaps and the ethics statement |
+| [Accessibility](docs/ACCESSIBILITY.md) | What the interface does for keyboard and screen-reader users, and the gaps |
 | [Demo script](docs/DEMO_SCRIPT.md) | 13-minute walkthrough |
 
 ## Layout
@@ -90,11 +94,14 @@ alter role forensicvault_app login password 'YOUR_PASSWORD';
 
 Tables live in the `forensicvault` schema rather than `public`, so Supabase's auto-generated REST API doesn't expose them. Don't add that schema to the API's exposed schemas.
 
-If your database was created before the intake policy table existed, apply the migration once:
+If your database was created from an older `schema.sql`, apply the migrations once, in order. Each is safe to run again:
 
 ```bash
 docker compose exec -T db psql -U postgres -d forensicvault -v ON_ERROR_STOP=1 < db/migrations/001_policy_config.sql
+docker compose exec -T db psql -U postgres -d forensicvault -v ON_ERROR_STOP=1 < db/migrations/002_verification_results.sql
 ```
+
+`002` adds the table that keeps every verification result for the history view.
 
 ### 2. Backend
 
@@ -174,7 +181,7 @@ The database tests skip unless they have a superuser URL. They create and drop t
 TEST_DATABASE_ADMIN_URL=postgresql://postgres:local_dev_only@127.0.0.1:5433/postgres pytest
 ```
 
-To run the live evaluation (T1-T6, T-final and measurements), see [docs/TEST_PLAN.md](docs/TEST_PLAN.md#running-it). It writes `docs/evaluation/RESULTS.md`.
+To run the live evaluation (T1-T6, T-final, T-history, T-rate and measurements), see [docs/TEST_PLAN.md](docs/TEST_PLAN.md#running-it). It writes `docs/evaluation/RESULTS.md`.
 
 To check the schema's rules directly, from the repo root:
 
@@ -214,7 +221,7 @@ Every error has the same shape, and the codes are stable. Stack traces only go t
 | `METHOD_NOT_ALLOWED` | 405 | Wrong method for the route |
 | `PAYLOAD_TOO_LARGE` | 413 | Body over the limit |
 | `VALIDATION_FAILED` | 422 | Bad input. Lists fields and error types, never the submitted values |
-| `RATE_LIMITED` | 429 | Too many failed logins. See `Retry-After` |
+| `RATE_LIMITED` | 429 | Too many failed logins, or too many uses of a sensitive action in a minute. See `Retry-After` |
 | `BAD_REQUEST` | 400 | Other malformed request |
 | `INTERNAL_ERROR` | 500 | Unexpected error |
 | `SERVICE_UNAVAILABLE` | 503 | Database unreachable |
@@ -223,7 +230,7 @@ Every error has the same shape, and the codes are stable. Stack traces only go t
 
 The full list is in [docs/LIMITATIONS_AND_ETHICS.md](docs/LIMITATIONS_AND_ETHICS.md). The ones most likely to matter day to day:
 
-- The login rate limiter is held in memory, so it resets on restart and isn't shared between worker processes. Behind the Next.js proxy every client has the same address, so it effectively limits per username.
+- The login and per-action rate limiters are held in memory, so they reset on restart and aren't shared between worker processes. Behind the Next.js proxy every client has the same address, so the login limit effectively applies per username. The action limits are per user anyway.
 - Sessions expire a fixed time after login, with no idle timeout.
 - Hash chains are not anchored outside the database, so a superuser who rewrites a whole chain consistently is not detected.
 - Evidence files are stored unencrypted under `backend/evidence_storage`.

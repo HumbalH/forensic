@@ -43,6 +43,22 @@ Select the item and click **Verify Hash Integrity**. The server re-reads every s
 
 If any fails, the headline names the first chunk that differs (for example "Chunk 1 no longer matches its SHA-256 recorded at intake"). Treat the item as compromised, do not rely on it, and tell your administrator. The attempt is already in the audit log.
 
+Every result has a **severity** and a **recommended action**, shown under **Current assessment**:
+
+| Severity | Meaning | Typical action |
+| --- | --- | --- |
+| ✕ Critical | The stored bytes no longer match the seal | Isolate the storage and re-acquire the item from its source |
+| !! High | A sealed record or chain was edited | Escalate to an administrator; don't issue a report |
+| ! Medium | The content doesn't match its declared type | Examine the real type in an isolated environment |
+| i Low | Refused by policy or a malformed upload | Submit again in an accepted form |
+| ✓ No issues | Passed | None |
+
+Items that are sealed but never verified show **○ Not verified**. **Confidence** says how sure the check is: *certain* for hash comparisons, *high* for content checks a crafted file could get past.
+
+### Compare results in the history
+
+Each verify is saved. **Verification history** under the item lists every run, newest first, with who ran it, the result, severity, rule and time taken. The two newest runs are compared by default; tick any two to compare those instead. The comparison marks each field **Changed** or **Same**, so after a tamper you can see exactly what moved from PASS to FAIL and which hash changed. Viewers can read the history but can't run a verify.
+
 ### Hand over custody
 
 Only the current holder sees **Transfer Custody**. Choose an analyst on the same case, give a reason of at least 3 characters, and confirm. The transfer is added to the hash-chained history and cannot be undone. To get the item back, the new holder transfers it to you.
@@ -65,7 +81,11 @@ Reports never include note contents. The `report_sha256` at the top covers the J
 
 ### Find evidence
 
-Use the filter box above the evidence list to search by file name or by the first characters of a SHA-256, and the status menu to show only sealed, uploading or rejected items.
+Use the filter box above the evidence list to search by file name or by the first characters of a SHA-256, the status menu to show only sealed, uploading or rejected items, and the severity menu to show one severity or everything that **Needs attention** (anything above "No issues"). The list is sorted worst first, and the line above it counts the items that need attention and the sealed items not verified yet.
+
+### Too many requests
+
+Sensitive actions such as exports, verifies, transfers and note seals have a per-user limit per minute. If you hit it, the page says "Too many requests for this action. Try again in N seconds." Wait that long; other users aren't affected.
 
 ## Administrator guide
 
@@ -106,6 +126,7 @@ Saving creates a new numbered version; nothing is overwritten. The version histo
 | API stopped or the laptop restarted | Start Postgres (`docker compose up -d --wait`) and the API again. Sessions, evidence and all chains are in the database and on disk, so users stay signed in until their session expires. The evaluation's T-final case tests this. |
 | "The service is temporarily unavailable" (503) | The API cannot reach the database. Start it, check `DATABASE_URL` in `backend/.env`. The API recovers without a restart. |
 | A user is locked out after failed logins (429) | Wait the number of seconds shown; the limit is 5 failures per 5 minutes per username. Restarting the API also clears it. |
+| "Too many requests for this action" (429) | A per-user limit on a sensitive action was hit. Wait the seconds shown. If a legitimate workload needs more, raise that action in `ACTION_RATE_LIMITS`. Each burst appears once in the audit log as `rate_limit.exceeded`. |
 | A user forgot their password | Create a new account for them; there is no reset flow in this version. |
 | Verify reports `evidence.chunk_*` or `manifest.*` | Do not repair the file in place. Keep the evidence storage folder as it is, export the report and audit log, and investigate how the disk was changed. |
 | Audit chain verification fails | The database was edited outside the application. Export the log immediately; the first failing `sequence_no` marks where the edit begins. Restore from backup and compare. |
