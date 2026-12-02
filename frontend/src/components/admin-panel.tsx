@@ -13,6 +13,7 @@ import {
   updatePolicyConfig,
   type UserItem,
 } from "@/lib/api";
+import { useConfirm } from "./confirm-dialog";
 
 type Props = {
   csrfToken: string;
@@ -94,9 +95,20 @@ function UsersSection({
   const [formError, setFormError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
+  const { confirm, dialog } = useConfirm();
+
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
-    if (!window.confirm(`Create ${role} account "${username}"?`)) return;
+    const confirmed = await confirm({
+      title: "Create this account?",
+      body: "The user signs in with this initial password. The password is stored as an Argon2id hash and is never written to the audit log.",
+      details: [
+        { label: "Username", value: username },
+        { label: "Role", value: role },
+      ],
+      confirmLabel: "Create user",
+    });
+    if (!confirmed) return;
     setBusy(true);
     setFormError(null);
     setNotice(null);
@@ -115,6 +127,7 @@ function UsersSection({
 
   return (
     <section className={CARD} aria-labelledby="users-heading">
+      {dialog}
       <h3 id="users-heading" className="text-sm font-semibold">
         User accounts
       </h3>
@@ -226,12 +239,23 @@ function MembershipSection({
   const chosenUser = candidates.find((u) => u.id === userId);
   const chosenCase = cases.find((c) => c.id === caseId);
 
+  const { confirm, dialog } = useConfirm();
+
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
     if (!chosenUser || !chosenCase) return;
-    if (!window.confirm(`Give ${chosenUser.username} ${role} access to ${chosenCase.case_number}?`)) {
-      return;
-    }
+    const confirmed = await confirm({
+      title: "Add this case member?",
+      body: `${chosenUser.username} will be able to see ${chosenCase.case_number}` +
+        (role === "analyst" ? " and handle its evidence." : ", read-only."),
+      details: [
+        { label: "Case", value: `${chosenCase.case_number} · ${chosenCase.title}` },
+        { label: "User", value: `${chosenUser.username} (${chosenUser.role} account)` },
+        { label: "Case role", value: role },
+      ],
+      confirmLabel: "Add to case",
+    });
+    if (!confirmed) return;
     setBusy(true);
     setError(null);
     setNotice(null);
@@ -248,6 +272,7 @@ function MembershipSection({
 
   return (
     <section className={CARD} aria-labelledby="members-heading">
+      {dialog}
       <h3 id="members-heading" className="text-sm font-semibold">
         Case membership
       </h3>
@@ -358,6 +383,8 @@ function PolicySection({ csrfToken }: { csrfToken: string }) {
     );
   }
 
+  const { confirm, dialog } = useConfirm();
+
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
     if (!config) return;
@@ -366,11 +393,20 @@ function PolicySection({ csrfToken }: { csrfToken: string }) {
       setError("Enter a size in MB.");
       return;
     }
-    const summary =
-      `Change the intake policy from version ${config.version} to ${config.version + 1}?\n\n` +
-      `Limit: ${formatBytes(config.max_upload_bytes)} → ${formatBytes(bytes)}\n` +
-      `Types: ${allowed.join(", ")}\n\nThis applies to every new upload and is recorded in the audit log.`;
-    if (!window.confirm(summary)) return;
+    const confirmed = await confirm({
+      title: `Save intake policy version ${config.version + 1}?`,
+      body: "This applies to every new upload and is recorded in the audit log.",
+      details: [
+        {
+          label: "Maximum upload size",
+          value: `${formatBytes(config.max_upload_bytes)} → ${formatBytes(bytes)}`,
+        },
+        { label: "Allowed file types", value: allowed.join(", ") },
+        { label: "Reason", value: reason.trim() },
+      ],
+      confirmLabel: `Save version ${config.version + 1}`,
+    });
+    if (!confirmed) return;
 
     setBusy(true);
     setError(null);
@@ -397,6 +433,7 @@ function PolicySection({ csrfToken }: { csrfToken: string }) {
 
   return (
     <section className={CARD} aria-labelledby="policy-heading">
+      {dialog}
       <h3 id="policy-heading" className="text-sm font-semibold">
         Intake policy
       </h3>

@@ -2,6 +2,7 @@
 
 import { type FormEvent, useCallback, useEffect, useState } from "react";
 import { type SealedNotesLog, listSealedNotes, sealNote, shareInFlight } from "@/lib/api";
+import { useConfirm } from "./confirm-dialog";
 
 type Props = {
   caseId: string;
@@ -19,6 +20,7 @@ export function NotesPanel({ caseId, evidenceId, canSealNote, csrfToken }: Props
   const [showAdd, setShowAdd] = useState(false);
   const [content, setContent] = useState("");
   const [submitting, setSubmitting] = useState(false);
+  const { confirm, dialog } = useConfirm();
 
   const loadNotes = useCallback(async () => {
     try {
@@ -51,13 +53,14 @@ export function NotesPanel({ caseId, evidenceId, canSealNote, csrfToken }: Props
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
     if (!content.trim()) return;
-    if (
-      !window.confirm(
-        "Seal this note?\n\nSealed notes are hash-chained and can never be edited or deleted.",
-      )
-    ) {
-      return;
-    }
+    const confirmed = await confirm({
+      title: "Seal this note?",
+      body: "Sealed notes are hash-chained to the notes before them. Once sealed, this note can never be edited or deleted.",
+      details: [{ label: "Note", value: content.trim() }],
+      confirmLabel: "Seal note",
+      permanent: true,
+    });
+    if (!confirmed) return;
     setSubmitting(true);
     setError(null);
     try {
@@ -74,6 +77,7 @@ export function NotesPanel({ caseId, evidenceId, canSealNote, csrfToken }: Props
 
   return (
     <div className="space-y-4">
+      {dialog}
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-200 pb-3 dark:border-zinc-800">
         <div className="flex items-center gap-2">
           <h4 className="text-xs font-semibold uppercase tracking-wider text-zinc-700 dark:text-zinc-300">

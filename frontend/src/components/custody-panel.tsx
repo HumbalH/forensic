@@ -7,6 +7,7 @@ import {
   listCustodyEvents,
   transferCustody,
 } from "@/lib/api";
+import { useConfirm } from "./confirm-dialog";
 
 type Props = {
   caseId: string;
@@ -36,6 +37,7 @@ export function CustodyPanel({
   const [toUserId, setToUserId] = useState("");
   const [reason, setReason] = useState("");
   const [submitting, setSubmitting] = useState(false);
+  const { confirm, dialog } = useConfirm();
 
   const isCurrentHolder = currentUserId === currentCustodianId;
 
@@ -78,14 +80,18 @@ export function CustodyPanel({
       return;
     }
     const recipient = nameOf(toUserId);
-    if (
-      !window.confirm(
-        `Transfer custody to ${recipient}?\n\nYou will no longer hold this evidence. ` +
-          "The transfer is signed into the custody chain and cannot be undone.",
-      )
-    ) {
-      return;
-    }
+    const confirmed = await confirm({
+      title: `Transfer custody to ${recipient}?`,
+      body: "You will no longer hold this evidence. The transfer is signed into the custody chain and cannot be undone.",
+      details: [
+        { label: "From", value: `${nameOf(currentUserId)} (you)` },
+        { label: "To", value: recipient },
+        { label: "Reason", value: reason.trim() },
+      ],
+      confirmLabel: "Transfer custody",
+      permanent: true,
+    });
+    if (!confirmed) return;
     setSubmitting(true);
     setError(null);
     try {
@@ -104,6 +110,7 @@ export function CustodyPanel({
 
   return (
     <div className="space-y-4">
+      {dialog}
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-200 pb-3 dark:border-zinc-800">
         <div className="flex items-center gap-2">
           <h4 className="text-xs font-semibold uppercase tracking-wider text-zinc-700 dark:text-zinc-300">
