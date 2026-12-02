@@ -131,6 +131,23 @@ export type SealedNotesLog = {
 
 export type VerificationCheck = { ok: boolean; rule: string; reason: string };
 
+export type ManifestChunk = { index: number; size_bytes: number; sha256: string };
+
+export type EvidenceManifest = {
+  evidence_id: string;
+  manifest_sha256: string;
+  manifest_ok: boolean;
+  rule: string;
+  reason: string;
+  manifest: {
+    file_sha256: string;
+    original_filename: string;
+    media_type: string;
+    chunks: ManifestChunk[];
+    [key: string]: unknown;
+  };
+};
+
 export type EvidenceVerification = {
   ok: boolean;
   rule: string;
@@ -210,6 +227,25 @@ export class ApiRequestError extends Error {
 }
 
 const UNREACHABLE = "The server can't be reached right now. Try again shortly.";
+
+const inFlight = new Map<string, Promise<unknown>>();
+
+/**
+ * Share one in-progress request between callers that ask for the same thing.
+ *
+ * Some reads are themselves audited (the audit log, sealed notes). In development,
+ * React Strict Mode mounts each component twice, which would send two identical
+ * requests and log two reads for one visit. Once the request settles the entry is
+ * dropped, so a later visit is a new read and is logged as one.
+ */
+export function shareInFlight<T>(key: string, start: () => Promise<T>): Promise<T> {
+  let pending = inFlight.get(key) as Promise<T> | undefined;
+  if (!pending) {
+    pending = start().finally(() => inFlight.delete(key));
+    inFlight.set(key, pending);
+  }
+  return pending;
+}
 
 async function request<T>(
   path: string,
@@ -376,6 +412,13 @@ export function verifyEvidenceIntegrity(
     method: "POST",
     csrfToken,
   });
+}
+
+export function getEvidenceManifest(
+  caseId: string,
+  evidenceId: string,
+): Promise<EvidenceManifest> {
+  return request(`/cases/${caseId}/evidence/${evidenceId}/manifest`);
 }
 
 export function listVerifications(

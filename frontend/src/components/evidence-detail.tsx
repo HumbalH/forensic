@@ -5,7 +5,9 @@ import {
   type Assessment,
   type CaseMember,
   type EvidenceItem,
+  type EvidenceManifest,
   type EvidenceVerification,
+  getEvidenceManifest,
   verifyEvidenceIntegrity,
 } from "@/lib/api";
 import { CustodyPanel } from "./custody-panel";
@@ -50,6 +52,23 @@ export function EvidenceDetail({
   const [verification, setVerification] = useState<EvidenceVerification | null>(null);
   const [verifyError, setVerifyError] = useState<string | null>(null);
   const [historyKey, setHistoryKey] = useState(0);
+  const [manifest, setManifest] = useState<EvidenceManifest | null>(null);
+  const [manifestOpen, setManifestOpen] = useState(false);
+  const [manifestError, setManifestError] = useState<string | null>(null);
+
+  async function toggleManifest() {
+    if (manifestOpen) {
+      setManifestOpen(false);
+      return;
+    }
+    setManifestOpen(true);
+    setManifestError(null);
+    try {
+      setManifest(await getEvidenceManifest(caseId, evidence.id));
+    } catch (err) {
+      setManifestError(err instanceof Error ? err.message : "Could not load the manifest.");
+    }
+  }
 
   async function handleVerify() {
     setVerifying(true);
@@ -162,6 +181,55 @@ export function EvidenceDetail({
           <div className="mt-0.5 break-all font-mono text-xs font-semibold text-zinc-900 dark:text-zinc-100">
             {evidence.sha256}
           </div>
+          <button
+            type="button"
+            onClick={toggleManifest}
+            aria-expanded={manifestOpen}
+            className="mt-2 text-[11px] font-semibold text-emerald-700 underline-offset-2 hover:underline dark:text-emerald-400"
+          >
+            {manifestOpen ? "Hide SHA-256 manifest" : "Show SHA-256 manifest (FR-3)"}
+          </button>
+          {manifestOpen && manifestError && (
+            <p className="mt-2 text-xs text-red-600 dark:text-red-400">{manifestError}</p>
+          )}
+          {manifestOpen && manifest && (
+            <div className="mt-2 space-y-2 text-xs">
+              <div
+                className={
+                  manifest.manifest_ok
+                    ? "text-emerald-700 dark:text-emerald-400"
+                    : "text-red-700 dark:text-red-400"
+                }
+              >
+                <span className="font-semibold">{manifest.manifest_ok ? "PASS" : "FAIL"}</span>{" "}
+                <span className="font-mono text-[10px]">{manifest.rule}</span> {manifest.reason}
+              </div>
+              <div className="font-mono text-[10px] break-all text-zinc-600 dark:text-zinc-400">
+                Manifest SHA-256: {manifest.manifest_sha256}
+              </div>
+              <div className="overflow-x-auto">
+                <table className="w-full text-left font-mono text-[10px]">
+                  <caption className="sr-only">Chunk hashes recorded at intake</caption>
+                  <thead className="text-zinc-500">
+                    <tr>
+                      <th scope="col" className="py-1 pr-3 font-medium">Chunk</th>
+                      <th scope="col" className="py-1 pr-3 font-medium">Bytes</th>
+                      <th scope="col" className="py-1 font-medium">SHA-256</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {manifest.manifest.chunks.map((chunk) => (
+                      <tr key={chunk.index} className="border-t border-zinc-200 dark:border-zinc-800">
+                        <td className="py-1 pr-3">{chunk.index}</td>
+                        <td className="py-1 pr-3">{chunk.size_bytes}</td>
+                        <td className="py-1 break-all">{chunk.sha256}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
         </div>
       )}
 

@@ -9,14 +9,14 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
 from app.api.deps import (
     Principal,
-    PrincipalDep,
     RepositoryDep,
     require_case_permission,
 )
-from app.core.errors import ApiError, ErrorCode
+from app.api.routes.evidence import evidence_in_case
 from app.services import audit
 from security_engine.notes import verify_notes_chain
 from security_engine.policy import Permission as P
+from security_engine.text_validation import validate_free_text
 
 router = APIRouter(tags=["notes"])
 
@@ -50,12 +50,11 @@ class SealedNotesLogOut(BaseModel):
 def list_notes(
     case_id: UUID,
     evidence_id: UUID,
+    request: Request,
     principal: Annotated[Principal, Depends(require_case_permission(P.NOTE_READ))],
     repository: RepositoryDep,
 ) -> SealedNotesLogOut:
-    evidence = repository.get_evidence(evidence_id)
-    if not evidence or evidence.case_id != case_id:
-        raise ApiError(404, ErrorCode.NOT_FOUND, "Evidence not found.")
+    evidence_in_case(repository, request, principal, case_id, evidence_id)
 
     notes = repository.list_sealed_notes(evidence_id)
     raw_dicts = [
@@ -72,6 +71,21 @@ def list_notes(
         for n in notes
     ]
     check, _ = verify_notes_chain(raw_dicts)
+
+    # Sealed notes may name suspects or victims, so every read is on record: who,
+    # which item, how many notes and whether the chain held. Never the contents.
+    audit.record(
+        repository,
+        request,
+        action="note.read",
+        outcome="success" if check.ok else "failure",
+        actor_user_id=principal.user_id,
+        actor_role=principal.role,
+        target_type="evidence",
+        target_id=str(evidence_id),
+        rule=check.rule,
+        details={"notes_returned": len(notes)},
+    )
 
     return SealedNotesLogOut(
         chain_intact=check.ok,
@@ -103,9 +117,20 @@ def seal_note(
     principal: Annotated[Principal, Depends(require_case_permission(P.NOTE_SEAL, rate_limit="note.seal"))],
     repository: RepositoryDep,
 ) -> SealedNoteOut:
-    evidence = repository.get_evidence(evidence_id)
-    if not evidence or evidence.case_id != case_id:
-        raise ApiError(404, ErrorCode.NOT_FOUND, "Evidence not found.")
+    evidence_in_case(repository, request, principal, case_id, evidence_id)
+
+    content_check = validate_free_text(
+        body.content, "note", min_length=1, max_length=10000, multiline=True
+    )
+    if not content_check.ok:
+        # The refused text is not logged: it may hold the same sensitive detail a
+        # sealed note would, without the access control that sealed notes get.
+        raise audit.reject(
+            repository, request, principal,
+            action="note.seal", rule=content_check.rule, message=content_check.reason,
+            target_type="evidence", target_id=str(evidence_id),
+            details={"length": len(body.content)},
+        )
 
     note = repository.append_sealed_note(evidence_id, principal.user_id, body.content)
 
@@ -118,7 +143,12 @@ def seal_note(
         actor_role=principal.role,
         target_type="evidence",
         target_id=str(evidence_id),
-        details={"sequence_no": note.sequence_no, "seal_hash": note.seal_hash},
+        rule=content_check.rule,
+        details={
+            "sequence_no": note.sequence_no,
+            "note_sha256": note.note_sha256,
+            "seal_hash": note.seal_hash,
+        },
     )
 
     return SealedNoteOut(

@@ -41,6 +41,9 @@ def create_app(settings: Settings | None = None, repository: Repository | None =
     app.state.login_limiter = FailureLimiter(
         settings.login_max_failures, settings.login_window_seconds
     )
+    app.state.login_ip_limiter = FailureLimiter(
+        settings.login_ip_max_failures, settings.login_window_seconds
+    )
     app.state.action_limiter = ActionRateLimiter(settings.resolved_action_limits())
 
     register_error_handlers(app)

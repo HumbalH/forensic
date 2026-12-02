@@ -17,7 +17,7 @@ services:
       retries: 30
     volumes:
       - fv_pgdata:/var/lib/postgresql/data
-      - ./db/schema.sql:/docker-entrypoint-initdb.d/01_schema.sql:ro
+      - ./db/schema.sql:/docker-entrypoint-initdb.d/01_schema.sql:ro,Z
 
 volumes:
   fv_pgdata:

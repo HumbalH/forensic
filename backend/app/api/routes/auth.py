@@ -7,6 +7,7 @@ from pydantic import BaseModel, ConfigDict, StringConstraints, field_validator
 
 from app.api.deps import (
     SESSION_COOKIE,
+    LoginIpLimiterDep,
     LoginLimiterDep,
     PrincipalDep,
     RepositoryDep,
@@ -16,6 +17,7 @@ from app.services import audit
 from app.services import auth as auth_service
 from security_engine.credentials import (
     MAX_PASSWORD_LENGTH,
+    USERNAME_PATTERN,
     csrf_token_for,
     hash_session_token,
 )
@@ -29,15 +31,17 @@ protected_router = APIRouter(prefix="/auth", tags=["auth"])
 class LoginRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    username: Annotated[str, StringConstraints(strip_whitespace=True, min_length=3, max_length=64)]
+    # The same format accounts are created with, so nothing else can match a user.
+    username: Annotated[str, StringConstraints(pattern=USERNAME_PATTERN)]
     # Only an upper bound here. Strength rules apply when a password is set, and
     # hashing an unbounded input would be a denial-of-service risk.
     password: Annotated[str, StringConstraints(min_length=1, max_length=MAX_PASSWORD_LENGTH)]
 
-    @field_validator("username")
+    @field_validator("username", mode="before")
     @classmethod
-    def normalize_username(cls, value: str) -> str:
-        return value.lower()
+    def normalize_username(cls, value: object) -> object:
+        # Before the pattern check, so "Alice " signs in as "alice".
+        return value.strip().lower() if isinstance(value, str) else value
 
 
 class UserOut(BaseModel):
@@ -64,10 +68,12 @@ def login(
     response: Response,
     repository: RepositoryDep,
     limiter: LoginLimiterDep,
+    ip_limiter: LoginIpLimiterDep,
     settings: SettingsDep,
 ) -> SessionOut:
     result = auth_service.login(
-        repository, limiter, settings, request, body.username, body.password
+        repository, limiter, settings, request, body.username, body.password,
+        ip_limiter=ip_limiter,
     )
     response.set_cookie(
         key=SESSION_COOKIE,

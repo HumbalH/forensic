@@ -17,6 +17,7 @@ from app.repositories.base import ConcurrentModification, PolicyConfigRecord
 from app.services import audit
 from security_engine.file_validation import KNOWN_TYPES, validate_policy_change
 from security_engine.policy import Permission as P
+from security_engine.text_validation import validate_free_text
 
 router = APIRouter(prefix="/admin/config", tags=["config"])
 
@@ -99,7 +100,9 @@ def update_config(
     before = _out(repository, repository.get_policy_config())
     extensions = [e.lower() for e in body.allowed_extensions]
 
-    check = validate_policy_change(body.max_upload_bytes, extensions)
+    check = validate_free_text(body.reason, "reason", min_length=3, max_length=500)
+    if check.ok:
+        check = validate_policy_change(body.max_upload_bytes, extensions)
     if not check.ok:
         audit.record(
             repository,
@@ -123,8 +126,12 @@ def update_config(
             expected_version=body.expected_version,
         )
     except ConcurrentModification:
-        raise conflict(
-            "The configuration was changed by someone else. Reload it and try again."
+        raise audit.reject(
+            repository, request, principal,
+            action="config.change", rule="config.stale_version",
+            message="The configuration was changed by someone else. Reload it and try again.",
+            status=409, code=ErrorCode.CONFLICT, target_type="policy_config",
+            details={"expected_version": body.expected_version},
         ) from None
 
     audit.record(

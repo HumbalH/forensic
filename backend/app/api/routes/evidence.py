@@ -59,7 +59,10 @@ class EvidenceCreateRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     original_filename: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=255)]
-    media_type: str
+    # A MIME type such as image/png. The policy then requires the exact type for the extension.
+    media_type: Annotated[
+        str, StringConstraints(max_length=100, pattern=r"^[a-z0-9.+-]+/[a-z0-9.+-]+$")
+    ]
     declared_size_bytes: Annotated[int, Field(gt=0)]
     chunk_size_bytes: Annotated[int, Field(gt=0)]
     total_chunks: Annotated[int, Field(gt=0)]
@@ -119,6 +122,15 @@ class FinalizeOut(BaseModel):
     manifest_sha256: str
     total_chunks: int
     total_size_bytes: int
+
+
+class ManifestOut(BaseModel):
+    evidence_id: UUID
+    manifest_sha256: str
+    manifest_ok: bool
+    rule: str
+    reason: str
+    manifest: dict[str, Any]
 
 
 class VerificationCheck(BaseModel):
@@ -242,12 +254,13 @@ def list_evidence(
 def list_verifications(
     case_id: UUID,
     evidence_id: UUID,
+    request: Request,
     principal: Annotated[Principal, Depends(require_case_permission(P.EVIDENCE_READ))],
     repository: RepositoryDep,
     limit: Annotated[int, Query(ge=1, le=200)] = 50,
 ) -> list[VerificationHistoryItem]:
     """Every saved verification of one item, newest first, so results can be compared."""
-    _evidence_in_case(repository, case_id, evidence_id)
+    evidence_in_case(repository, request, principal, case_id, evidence_id)
     return [_history_item(v) for v in repository.list_verifications(evidence_id, limit)]
 
 
@@ -272,23 +285,16 @@ def start_upload(
             settings.max_chunk_body_bytes,
         )
     if not check.ok:
-        audit.record(
-            repository,
-            request,
-            action="evidence.intake_rejected",
-            outcome="denied",
-            actor_user_id=principal.user_id,
-            actor_role=principal.role,
-            target_type="case",
-            target_id=str(case_id),
-            rule=check.rule,
+        raise audit.reject(
+            repository, request, principal,
+            action="evidence.intake_rejected", rule=check.rule, message=check.reason,
+            target_type="case", target_id=str(case_id),
             details={
                 "filename": body.original_filename,
                 "media_type": body.media_type,
                 "policy_config_version": policy.version,
             },
         )
-        raise ApiError(422, ErrorCode.VALIDATION_FAILED, check.reason)
 
     storage_key = uuid4().hex
     target_dir = STORAGE_DIR / storage_key
@@ -336,20 +342,36 @@ async def upload_chunk(
     repository: RepositoryDep,
     settings: SettingsDep,
 ) -> ChunkUploadOut:
-    evidence = _evidence_in_case(repository, case_id, evidence_id)
+    evidence = evidence_in_case(repository, request, principal, case_id, evidence_id)
+
+    def refuse(rule: str, message: str, status: int = 400, code: ErrorCode | None = None):
+        return audit.reject(
+            repository, request, principal,
+            action="evidence.chunk_rejected", rule=rule, message=message,
+            status=status, code=code or ErrorCode.BAD_REQUEST,
+            target_type="evidence", target_id=str(evidence_id),
+            details={"chunk_index": chunk_index},
+        )
+
     if evidence.status != "uploading":
-        raise ApiError(400, ErrorCode.BAD_REQUEST, f"Evidence is already {evidence.status}.")
+        raise refuse(
+            "upload.not_open", f"Evidence is already {evidence.status}.", 409, ErrorCode.CONFLICT
+        )
     if chunk_index >= evidence.total_chunks:
-        raise ApiError(400, ErrorCode.BAD_REQUEST, "Chunk index exceeds total expected chunks.")
+        raise refuse("upload.chunk_index_out_of_range", "Chunk index exceeds total expected chunks.")
 
     data = await request.body()
     if not data:
-        raise ApiError(400, ErrorCode.BAD_REQUEST, "Empty chunk data.")
+        raise refuse("upload.chunk_empty", "Empty chunk data.")
     if len(data) > settings.max_chunk_body_bytes:
-        raise ApiError(413, ErrorCode.PAYLOAD_TOO_LARGE, "Chunk exceeds maximum allowed size.")
+        raise refuse(
+            "upload.chunk_too_large", "Chunk exceeds maximum allowed size.",
+            413, ErrorCode.PAYLOAD_TOO_LARGE,
+        )
     if len(data) > evidence.chunk_size_bytes:
-        raise ApiError(
-            400, ErrorCode.BAD_REQUEST, "Chunk is larger than the chunk size declared at intake."
+        raise refuse(
+            "upload.chunk_exceeds_declared",
+            "Chunk is larger than the chunk size declared at intake.",
         )
 
     chunk_hash = sha256_bytes(data)
@@ -435,9 +457,19 @@ def finalize_upload(
     principal: Annotated[Principal, Depends(require_case_permission(P.EVIDENCE_UPLOAD, rate_limit="evidence.finalize"))],
     repository: RepositoryDep,
 ) -> FinalizeOut:
-    evidence = _evidence_in_case(repository, case_id, evidence_id)
+    evidence = evidence_in_case(repository, request, principal, case_id, evidence_id)
+
+    def refuse(rule: str, message: str, status: int, code: ErrorCode):
+        return audit.reject(
+            repository, request, principal,
+            action="evidence.finalize_rejected", rule=rule, message=message,
+            status=status, code=code, target_type="evidence", target_id=str(evidence_id),
+        )
+
     if evidence.status != "uploading":
-        raise conflict(f"Evidence is already {evidence.status}.")
+        raise refuse(
+            "upload.not_open", f"Evidence is already {evidence.status}.", 409, ErrorCode.CONFLICT
+        )
 
     stored_chunks = repository.list_chunks(evidence_id)
     manifest_chunks = [
@@ -447,7 +479,7 @@ def finalize_upload(
 
     completeness = check_chunks_complete(manifest_chunks, evidence.total_chunks)
     if not completeness.ok:
-        raise ApiError(400, ErrorCode.BAD_REQUEST, completeness.reason)
+        raise refuse(completeness.rule, completeness.reason, 400, ErrorCode.BAD_REQUEST)
 
     # Re-read every chunk from disk: the file hash must cover the bytes actually
     # stored, and each chunk must still match the hash recorded when it arrived.
@@ -496,7 +528,12 @@ def finalize_upload(
             user_id=principal.user_id,
         )
     except ConcurrentModification:
-        raise conflict("Evidence was sealed or rejected by another request.") from None
+        raise refuse(
+            "upload.concurrent_finalize",
+            "Evidence was sealed or rejected by another request.",
+            409,
+            ErrorCode.CONFLICT,
+        ) from None
 
     audit.record(
         repository,
@@ -526,6 +563,50 @@ def finalize_upload(
     )
 
 
+@router.get("/cases/{case_id}/evidence/{evidence_id}/manifest")
+def get_manifest(
+    case_id: UUID,
+    evidence_id: UUID,
+    request: Request,
+    principal: Annotated[Principal, Depends(require_case_permission(P.EVIDENCE_READ))],
+    repository: RepositoryDep,
+) -> ManifestOut:
+    """The SHA-256 manifest sealed at intake (FR-3), with a fresh check of its own hash.
+
+    Lists every chunk's index, size and SHA-256 plus the whole-file hash, so anyone
+    holding the original file can recompute it independently.
+    """
+    evidence = evidence_in_case(repository, request, principal, case_id, evidence_id)
+    stored = repository.get_manifest(evidence_id) if evidence.status == "sealed" else None
+    if stored is None:
+        raise ApiError(
+            404, ErrorCode.NOT_FOUND, f"No manifest exists; this item is {evidence.status}."
+        )
+    check = verify_manifest(stored["manifest"], stored["manifest_sha256"])
+    if not check.ok:
+        # A manifest that no longer matches its hash means the database was edited.
+        audit.record(
+            repository,
+            request,
+            action="evidence.manifest_check",
+            outcome="failure",
+            actor_user_id=principal.user_id,
+            actor_role=principal.role,
+            target_type="evidence",
+            target_id=str(evidence_id),
+            rule=check.rule,
+            details={"reason": check.reason},
+        )
+    return ManifestOut(
+        evidence_id=evidence_id,
+        manifest_sha256=stored["manifest_sha256"],
+        manifest_ok=check.ok,
+        rule=check.rule,
+        reason=check.reason,
+        manifest=stored["manifest"],
+    )
+
+
 @router.post("/cases/{case_id}/evidence/{evidence_id}/verify")
 def verify_evidence(
     case_id: UUID,
@@ -534,9 +615,15 @@ def verify_evidence(
     principal: Annotated[Principal, Depends(require_case_permission(P.EVIDENCE_VERIFY, rate_limit="evidence.verify"))],
     repository: RepositoryDep,
 ) -> VerificationOut:
-    evidence = _evidence_in_case(repository, case_id, evidence_id)
+    evidence = evidence_in_case(repository, request, principal, case_id, evidence_id)
     if evidence.status != "sealed" or not evidence.sha256:
-        raise ApiError(400, ErrorCode.BAD_REQUEST, "Evidence is not sealed.")
+        raise audit.reject(
+            repository, request, principal,
+            action="evidence.verify", rule="evidence.not_sealed",
+            message=f"Only sealed evidence can be verified; this item is {evidence.status}.",
+            status=400, code=ErrorCode.BAD_REQUEST,
+            target_type="evidence", target_id=str(evidence_id),
+        )
 
     result = run_verification(repository, evidence)
     ok, decisive, checks = result.ok, result.decisive, result.checks
@@ -667,10 +754,28 @@ def run_verification(repository: RepositoryDep, evidence: EvidenceRecord) -> Ver
     )
 
 
-def _evidence_in_case(repository: RepositoryDep, case_id: UUID, evidence_id: UUID) -> EvidenceRecord:
+def evidence_in_case(
+    repository: RepositoryDep,
+    request: Request,
+    principal: Principal,
+    case_id: UUID,
+    evidence_id: UUID,
+) -> EvidenceRecord:
+    """Load an item only through the case the caller was authorised for.
+
+    The role check covered the case in the URL. An item ID from a different case is
+    refused and logged, because it is an attempt to reach evidence through a case
+    the caller does have access to.
+    """
     evidence = repository.get_evidence(evidence_id)
     if not evidence or evidence.case_id != case_id:
-        raise ApiError(404, ErrorCode.NOT_FOUND, "Evidence not found.")
+        raise audit.reject(
+            repository, request, principal,
+            action="evidence.lookup", rule="evidence.not_in_case",
+            message="Evidence not found.", status=404, code=ErrorCode.NOT_FOUND,
+            target_type="case", target_id=str(case_id),
+            details={"evidence_id": str(evidence_id)},
+        )
     return evidence
 
 

@@ -12,6 +12,9 @@ from cryptography.hazmat.primitives.kdf.argon2 import Argon2id
 from .hashing import sha256_bytes
 from .results import CheckResult
 
+# Lower-case letters, digits, dot, underscore and hyphen. Rules out look-alike
+# Unicode names, spaces, and anything that would need escaping in logs or HTML.
+USERNAME_PATTERN = r"^[a-z0-9._-]{3,64}$"
 MIN_PASSWORD_LENGTH = 12
 MAX_PASSWORD_LENGTH = 256
 

@@ -12,7 +12,8 @@ from security_engine.policy import (
 # Written out in full on purpose, so changing a grant means changing this test too.
 EXPECTED = {
     Role.ADMIN: {
-        "user:manage", "config:manage", "audit:read", "case:create", "case:read",
+        "user:manage", "config:manage", "audit:read", "case:create", "case:manage_members",
+        "case:read",
         "evidence:read", "evidence:verify", "custody:read", "report:export",
     },
     Role.ANALYST: {

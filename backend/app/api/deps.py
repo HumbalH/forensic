@@ -51,6 +51,13 @@ RepositoryDep = Annotated[Repository, Depends(get_repository)]
 LoginLimiterDep = Annotated[FailureLimiter, Depends(get_login_limiter)]
 
 
+def get_login_ip_limiter(request: Request) -> FailureLimiter:
+    return request.app.state.login_ip_limiter
+
+
+LoginIpLimiterDep = Annotated[FailureLimiter, Depends(get_login_ip_limiter)]
+
+
 def get_principal(
     request: Request, repository: RepositoryDep, settings: SettingsDep
 ) -> Principal:

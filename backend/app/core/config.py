@@ -24,6 +24,9 @@ class Settings(BaseSettings):
     session_ttl_minutes: int = Field(default=60, ge=1, le=24 * 60)
     login_max_failures: int = Field(default=5, ge=1)
     login_window_seconds: int = Field(default=300, ge=1)
+    # Failures from one address across all usernames. Stops password spraying (one
+    # common password tried against many accounts), which the per-account limit misses.
+    login_ip_max_failures: int = Field(default=20, ge=1)
     max_json_body_bytes: int = Field(default=1024 * 1024, ge=1024)
     max_chunk_body_bytes: int = Field(default=8 * 1024 * 1024, ge=1024)
 

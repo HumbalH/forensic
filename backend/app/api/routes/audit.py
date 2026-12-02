@@ -62,7 +62,14 @@ def list_events(
         outcome="success",
         actor_user_id=principal.user_id,
         actor_role=principal.role,
-        details={"returned": len(rows)},
+        rule="audit.read_allowed",
+        # What was asked for, so a reviewer can tell a page-through from a targeted search.
+        details={
+            "returned": len(rows),
+            "limit": limit,
+            "before_sequence": before_sequence,
+            "action_filter": action,
+        },
     )
     return [AuditEntryOut(**row) for row in rows]
 

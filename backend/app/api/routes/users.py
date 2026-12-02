@@ -11,7 +11,7 @@ from app.api.deps import Principal, RepositoryDep, require_permission
 from app.core.errors import ApiError, ErrorCode
 from app.repositories.base import DuplicateRecord, UserRecord
 from app.services import audit
-from security_engine.credentials import check_password_strength, hash_password
+from security_engine.credentials import USERNAME_PATTERN, check_password_strength, hash_password
 from security_engine.policy import Permission as P, Role
 
 router = APIRouter(tags=["users"])
@@ -20,8 +20,9 @@ router = APIRouter(tags=["users"])
 class UserCreateRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    username: Annotated[str, StringConstraints(strip_whitespace=True, pattern=r"^[a-z0-9._-]{3,64}$")]
-    password: str
+    username: Annotated[str, StringConstraints(strip_whitespace=True, pattern=USERNAME_PATTERN)]
+    # The real rules are in check_password_strength; the cap only bounds the request.
+    password: Annotated[str, StringConstraints(max_length=1024)]
     role: Annotated[str, StringConstraints(pattern=r"^(admin|analyst|viewer)$")]
 
 
@@ -39,28 +40,39 @@ def create_user(
     principal: Annotated[Principal, Depends(require_permission(P.USER_MANAGE, rate_limit="user.create"))],
     repository: RepositoryDep,
 ) -> UserOut:
+    # Only the username and role are logged on refusal; never the password.
+    refused = {"username": body.username, "role": body.role}
     strength = check_password_strength(body.password)
     if not strength.ok:
-        raise ApiError(422, ErrorCode.VALIDATION_FAILED, strength.reason)
+        raise audit.reject(
+            repository, request, principal,
+            action="user.create", rule=strength.rule, message=strength.reason,
+            target_type="user", details=refused,
+        )
 
     try:
-        user = repository.create_user(
-            body.username.lower(), hash_password(body.password), body.role
-        )
-        audit.record(
-            repository,
-            request,
-            action="user.create",
-            outcome="success",
-            actor_user_id=principal.user_id,
-            actor_role=principal.role,
-            target_type="user",
-            target_id=str(user.id),
-            details={"username": user.username, "role": user.role},
-        )
-        return UserOut(id=user.id, username=user.username, role=user.role, is_active=user.is_active)
+        user = repository.create_user(body.username, hash_password(body.password), body.role)
     except DuplicateRecord:
-        raise ApiError(400, ErrorCode.BAD_REQUEST, "Username is already taken.")
+        raise audit.reject(
+            repository, request, principal,
+            action="user.create", rule="user.username_taken",
+            message="Username is already taken.", status=409, code=ErrorCode.CONFLICT,
+            target_type="user", details=refused,
+        ) from None
+
+    audit.record(
+        repository,
+        request,
+        action="user.create",
+        outcome="success",
+        actor_user_id=principal.user_id,
+        actor_role=principal.role,
+        target_type="user",
+        target_id=str(user.id),
+        rule=strength.rule,
+        details={"username": user.username, "role": user.role},
+    )
+    return UserOut(id=user.id, username=user.username, role=user.role, is_active=user.is_active)
 
 
 @router.get("/admin/users")

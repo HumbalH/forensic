@@ -80,7 +80,7 @@ def test_validation_errors_never_echo_the_submitted_password(client):
     _assert_envelope(response, 422, "VALIDATION_FAILED")
     assert "MY-SECRET-PASSWORD" not in response.text
     assert response.json()["error"]["fields"] == [
-        {"field": "body.username", "type": "string_too_short"}
+        {"field": "body.username", "type": "string_pattern_mismatch"}
     ]
 
 

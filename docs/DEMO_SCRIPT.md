@@ -66,7 +66,7 @@ Follows the proposal's illustrative example: a normal sample, an adverse sample,
 
 ## 8. Evidence of testing (30 s)
 
-Show `docs/evaluation/RESULTS.md`: 11 of 11 cases passing, 9/9 adverse samples detected, 0/40 false positives, verification latency, the history check (T-history) and the rate-limit check (T-rate: 30 exports, then 429). Mention the 328 automated tests and the restart-recovery case.
+Show `docs/evaluation/RESULTS.md`: 11 of 11 cases passing, 9/9 adverse samples detected, 0/40 false positives, verification latency, the history check (T-history) and the rate-limit check (T-rate: 30 exports, then 429). Mention the 371 automated tests and the restart-recovery case.
 
 ## If something goes wrong
 
