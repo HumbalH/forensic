@@ -119,7 +119,7 @@ export function NotesPanel({ caseId, evidenceId, canSealNote, csrfToken }: Props
               onChange={(e) => setContent(e.target.value)}
               placeholder="e.g. Memory dump parsed. Found active beaconing to external C2 address at offset 0x4F00."
               required
-              className="mt-1 w-full rounded border border-zinc-300 bg-white p-2 text-xs outline-none focus:border-zinc-900 dark:border-zinc-700 dark:bg-zinc-900 dark:focus:border-zinc-300"
+              className="mt-1 w-full rounded border border-zinc-300 bg-white p-2 text-xs focus:border-zinc-900 dark:border-zinc-700 dark:bg-zinc-900 dark:focus:border-zinc-300"
             />
           </div>
 
@@ -135,12 +135,16 @@ export function NotesPanel({ caseId, evidenceId, canSealNote, csrfToken }: Props
         </form>
       )}
 
-      {error && <p className="text-xs text-red-600 dark:text-red-400">{error}</p>}
+      {error && (
+        <p role="alert" className="text-xs text-red-700 dark:text-red-400">
+          {error}
+        </p>
+      )}
 
       {loading ? (
-        <p className="text-xs text-zinc-500">Loading notes…</p>
+        <p className="text-xs text-zinc-600 dark:text-zinc-400">Loading notes…</p>
       ) : !log || log.notes.length === 0 ? (
-        <p className="text-xs text-zinc-500 italic">No sealed notes recorded for this evidence.</p>
+        <p className="text-xs text-zinc-600 dark:text-zinc-400 italic">No sealed notes recorded for this evidence.</p>
       ) : (
         <div className="space-y-3">
           {log.notes.map((n) => (
@@ -151,11 +155,11 @@ export function NotesPanel({ caseId, evidenceId, canSealNote, csrfToken }: Props
               <div className="flex items-center justify-between">
                 <span className="font-semibold text-zinc-900 dark:text-zinc-100">
                   {n.author_username}{" "}
-                  <span className="font-mono text-[10px] text-zinc-500">
+                  <span className="font-mono text-[10px] text-zinc-600 dark:text-zinc-400">
                     (Note #{n.sequence_no})
                   </span>
                 </span>
-                <span className="text-[10px] text-zinc-500">
+                <span className="text-[10px] text-zinc-600 dark:text-zinc-400">
                   {new Date(n.created_at).toLocaleString()}
                 </span>
               </div>
@@ -164,13 +168,13 @@ export function NotesPanel({ caseId, evidenceId, canSealNote, csrfToken }: Props
                 {n.content}
               </p>
 
-              <div className="mt-2 border-t border-zinc-100 pt-1.5 font-mono text-[9px] text-zinc-400 dark:border-zinc-800/60 space-y-0.5">
+              <div className="mt-2 border-t border-zinc-100 pt-1.5 font-mono text-[10px] text-zinc-600 dark:text-zinc-400 dark:border-zinc-800/60 space-y-0.5">
                 <div>
-                  <span className="text-zinc-500">Content SHA-256:</span>{" "}
+                  <span className="text-zinc-600 dark:text-zinc-400">Content SHA-256:</span>{" "}
                   <span className="break-all">{n.note_sha256}</span>
                 </div>
                 <div>
-                  <span className="text-zinc-500">Seal Hash:</span>{" "}
+                  <span className="text-zinc-600 dark:text-zinc-400">Seal Hash:</span>{" "}
                   <span className="break-all">{n.seal_hash}</span>
                 </div>
               </div>

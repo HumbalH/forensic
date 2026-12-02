@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import {
+  type Assessment,
   type CaseMember,
   type EvidenceItem,
   type EvidenceVerification,
@@ -9,12 +10,16 @@ import {
 } from "@/lib/api";
 import { CustodyPanel } from "./custody-panel";
 import { NotesPanel } from "./notes-panel";
+import { SeverityBadge } from "./severity-badge";
+import { TabPanel, Tabs } from "./tabs";
+import { VerificationHistory } from "./verification-history";
 
 type Props = {
   evidence: EvidenceItem;
   caseId: string;
   currentUserId: string;
   onCustodyChanged: () => void;
+  onVerified: () => void;
   canVerify: boolean;
   canReadNotes: boolean;
   canSealNotes: boolean;
@@ -22,11 +27,18 @@ type Props = {
   caseMembers: CaseMember[];
 };
 
+const CONFIDENCE_TEXT: Record<string, string> = {
+  certain: "Certain: a cryptographic hash comparison",
+  high: "High: a content check, which a crafted file could get past",
+  low: "Low: no standard rule; review the reason and the audit log",
+};
+
 export function EvidenceDetail({
   evidence,
   caseId,
   currentUserId,
   onCustodyChanged,
+  onVerified,
   canVerify,
   canReadNotes,
   canSealNotes,
@@ -37,6 +49,7 @@ export function EvidenceDetail({
   const [verifying, setVerifying] = useState(false);
   const [verification, setVerification] = useState<EvidenceVerification | null>(null);
   const [verifyError, setVerifyError] = useState<string | null>(null);
+  const [historyKey, setHistoryKey] = useState(0);
 
   async function handleVerify() {
     setVerifying(true);
@@ -44,6 +57,8 @@ export function EvidenceDetail({
     try {
       const res = await verifyEvidenceIntegrity(caseId, evidence.id, csrfToken);
       setVerification(res);
+      setHistoryKey((k) => k + 1);
+      onVerified();
     } catch (err) {
       setVerifyError(err instanceof Error ? err.message : "Verification request failed.");
     } finally {
@@ -51,12 +66,34 @@ export function EvidenceDetail({
     }
   }
 
+  // The run just made here is newer than the list the dashboard last loaded.
+  const current: Assessment | null = verification
+    ? {
+        rule: verification.rule,
+        severity: verification.severity,
+        confidence: verification.confidence,
+        recommended_action: verification.recommended_action,
+        basis: "verification",
+      }
+    : (evidence.assessment ?? null);
+  const basisText = verification
+    ? "From the verification you just ran."
+    : evidence.last_verification
+      ? `From the latest verification, ${new Date(evidence.last_verification.verified_at).toLocaleString()} by ${evidence.last_verification.verified_by_username}.`
+      : "From the item's status.";
+
   return (
-    <div className="rounded-xl border border-zinc-200/80 bg-white/60 p-5 shadow-sm backdrop-blur dark:border-zinc-800/80 dark:bg-zinc-900/60">
+    <section
+      aria-labelledby={`evidence-title-${evidence.id}`}
+      className="rounded-xl border border-zinc-200/80 bg-white/60 p-5 shadow-sm backdrop-blur dark:border-zinc-800/80 dark:bg-zinc-900/60"
+    >
       <div className="flex flex-wrap items-start justify-between gap-4 border-b border-zinc-200 pb-4 dark:border-zinc-800">
         <div>
-          <div className="flex items-center gap-2">
-            <h3 className="text-base font-bold text-zinc-900 dark:text-zinc-100">
+          <div className="flex flex-wrap items-center gap-2">
+            <h3
+              id={`evidence-title-${evidence.id}`}
+              className="text-base font-bold text-zinc-900 dark:text-zinc-100"
+            >
               {evidence.original_filename}
             </h3>
             <span
@@ -64,15 +101,17 @@ export function EvidenceDetail({
                 evidence.status === "sealed"
                   ? "bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300"
                   : evidence.status === "rejected"
-                  ? "bg-red-100 text-red-800 dark:bg-red-950/60 dark:text-red-300"
-                  : "bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300"
+                    ? "bg-red-100 text-red-800 dark:bg-red-950/60 dark:text-red-300"
+                    : "bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300"
               }`}
             >
+              <span className="sr-only">Status: </span>
               {evidence.status}
             </span>
           </div>
-          <p className="mt-1 font-mono text-xs text-zinc-500">
-            {evidence.media_type} &middot; {(evidence.declared_size_bytes / 1024).toFixed(1)} KB &middot; {evidence.total_chunks} chunks
+          <p className="mt-1 font-mono text-xs text-zinc-600 dark:text-zinc-400">
+            {evidence.media_type} &middot; {(evidence.declared_size_bytes / 1024).toFixed(1)} KB &middot;{" "}
+            {evidence.total_chunks} chunks
           </p>
           {evidence.status === "rejected" && (
             <p className="mt-1 text-xs text-red-700 dark:text-red-400">
@@ -87,94 +126,121 @@ export function EvidenceDetail({
             type="button"
             onClick={handleVerify}
             disabled={verifying}
+            aria-busy={verifying}
             className="rounded-lg bg-zinc-900 px-3 py-1.5 text-xs font-semibold text-white shadow hover:bg-zinc-800 disabled:opacity-50 dark:bg-zinc-100 dark:text-zinc-900 dark:hover:bg-zinc-200"
           >
-            {verifying ? "Verifying SHA-256..." : "Verify Hash Integrity"}
+            {verifying ? "Verifying SHA-256…" : "Verify Hash Integrity"}
           </button>
         )}
       </div>
 
+      {current && (
+        <div className="mt-3 rounded-lg border border-zinc-200 p-3 dark:border-zinc-800">
+          <div className="flex flex-wrap items-center gap-2">
+            <h4 className="text-xs font-semibold uppercase tracking-wider text-zinc-700 dark:text-zinc-300">
+              Current assessment
+            </h4>
+            <SeverityBadge severity={current.severity} rule={current.rule} />
+            <span className="font-mono text-[11px] text-zinc-600 dark:text-zinc-400">{current.rule}</span>
+          </div>
+          <dl className="mt-2 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-xs">
+            <dt className="font-medium text-zinc-600 dark:text-zinc-400">Recommended action</dt>
+            <dd className="text-zinc-900 dark:text-zinc-100">{current.recommended_action}</dd>
+            <dt className="font-medium text-zinc-600 dark:text-zinc-400">Confidence</dt>
+            <dd className="text-zinc-900 dark:text-zinc-100">
+              {CONFIDENCE_TEXT[current.confidence] ?? current.confidence}
+            </dd>
+            <dt className="font-medium text-zinc-600 dark:text-zinc-400">Based on</dt>
+            <dd className="text-zinc-900 dark:text-zinc-100">{basisText}</dd>
+          </dl>
+        </div>
+      )}
+
       {evidence.sha256 && (
         <div className="mt-3 rounded-lg bg-zinc-50 p-3 dark:bg-zinc-950/50">
-          <div className="text-[11px] font-medium text-zinc-500 dark:text-zinc-400">
-            Sealed SHA-256 Digest:
-          </div>
-          <div className="mt-0.5 font-mono text-xs font-semibold text-zinc-900 dark:text-zinc-100 break-all">
+          <div className="text-[11px] font-medium text-zinc-600 dark:text-zinc-400">Sealed SHA-256 Digest:</div>
+          <div className="mt-0.5 break-all font-mono text-xs font-semibold text-zinc-900 dark:text-zinc-100">
             {evidence.sha256}
           </div>
         </div>
       )}
 
-      {verification && (
-        <div
-          className={`mt-3 rounded-lg p-3 text-xs ${
-            verification.ok
-              ? "border border-emerald-200 bg-emerald-50 text-emerald-900 dark:border-emerald-900 dark:bg-emerald-950/40 dark:text-emerald-200"
-              : "border border-red-200 bg-red-50 text-red-900 dark:border-red-900 dark:bg-red-950/40 dark:text-red-200"
-          }`}
-        >
-          <div className="font-bold">
-            {verification.ok ? "Verified: " : "Integrity failure: "}
-            {verification.reason}
-          </div>
-          <div className="mt-0.5 font-mono text-[10px]">rule {verification.rule}</div>
-          <ul className="mt-2 space-y-0.5">
-            {verification.checks.map((check) => (
-              <li key={check.rule} className="flex gap-2">
-                <span className="w-9 shrink-0 font-semibold">{check.ok ? "PASS" : "FAIL"}</span>
-                <span>
-                  <span className="font-mono text-[10px]">{check.rule}</span> {check.reason}
-                </span>
-              </li>
-            ))}
-          </ul>
-          <div className="mt-2 font-mono text-[10px] break-all">
-            <div>Calculated: {verification.calculated_sha256 || "(file incomplete)"}</div>
-            <div>Recorded:&nbsp;&nbsp; {verification.recorded_sha256}</div>
-            <div className="mt-1 opacity-80">
-              {verification.chunks_checked} chunks re-hashed in {verification.duration_ms} ms ·
-              engine {verification.engine_version}
-            </div>
-          </div>
-        </div>
-      )}
-
-      {verifyError && (
-        <div className="mt-3 text-xs text-red-600 dark:text-red-400">
-          {verifyError}
-        </div>
-      )}
-
-      {/* Tabs */}
-      <div className="mt-6">
-        <div className="flex border-b border-zinc-200 dark:border-zinc-800">
-          <button
-            type="button"
-            onClick={() => setTab("custody")}
-            className={`border-b-2 px-4 py-2 text-xs font-semibold transition-colors ${
-              tab === "custody"
-                ? "border-emerald-600 text-emerald-600 dark:border-emerald-400 dark:text-emerald-400"
-                : "border-transparent text-zinc-500 hover:text-zinc-700 dark:hover:text-zinc-300"
+      {/* Always rendered, so screen readers announce each new result. */}
+      <div role="status" aria-live="polite">
+        {verification && (
+          <div
+            className={`mt-3 rounded-lg p-3 text-xs ${
+              verification.ok
+                ? "border border-emerald-200 bg-emerald-50 text-emerald-900 dark:border-emerald-900 dark:bg-emerald-950/40 dark:text-emerald-200"
+                : "border border-red-200 bg-red-50 text-red-900 dark:border-red-900 dark:bg-red-950/40 dark:text-red-200"
             }`}
           >
-            Chain of Custody (FR-4)
-          </button>
-          {canReadNotes && (
-            <button
-              type="button"
-              onClick={() => setTab("notes")}
-              className={`border-b-2 px-4 py-2 text-xs font-semibold transition-colors ${
-                tab === "notes"
-                  ? "border-emerald-600 text-emerald-600 dark:border-emerald-400 dark:text-emerald-400"
-                  : "border-transparent text-zinc-500 hover:text-zinc-700 dark:hover:text-zinc-300"
-              }`}
-            >
-              Sealed Notes (FR-5)
-            </button>
-          )}
-        </div>
+            <div className="flex flex-wrap items-center gap-2 font-bold">
+              <span>
+                {verification.ok ? "Verified: " : "Integrity failure: "}
+                {verification.reason}
+              </span>
+              <SeverityBadge severity={verification.severity} />
+            </div>
+            <div className="mt-0.5 font-mono text-[11px]">rule {verification.rule}</div>
+            {!verification.ok && (
+              <p className="mt-1">
+                <span className="font-semibold">Recommended action:</span> {verification.recommended_action}
+              </p>
+            )}
+            <ul className="mt-2 space-y-0.5">
+              {verification.checks.map((check) => (
+                <li key={check.rule} className="flex gap-2">
+                  <span className="w-9 shrink-0 font-semibold">{check.ok ? "PASS" : "FAIL"}</span>
+                  <span>
+                    <span className="font-mono text-[11px]">{check.rule}</span> {check.reason}
+                  </span>
+                </li>
+              ))}
+            </ul>
+            <div className="mt-2 break-all font-mono text-[11px]">
+              <div>Calculated: {verification.calculated_sha256 || "(file incomplete)"}</div>
+              <div>Recorded:&nbsp;&nbsp; {verification.recorded_sha256}</div>
+              <div className="mt-1">
+                {verification.chunks_checked} chunks re-hashed in {verification.duration_ms} ms · engine{" "}
+                {verification.engine_version}
+              </div>
+            </div>
+          </div>
+        )}
+      </div>
 
-        <div className="pt-4">
+      {verifyError && (
+        <p role="alert" className="mt-3 text-xs text-red-700 dark:text-red-400">
+          {verifyError}
+        </p>
+      )}
+
+      {evidence.status === "sealed" && (
+        <VerificationHistory caseId={caseId} evidenceId={evidence.id} refreshKey={historyKey} />
+      )}
+
+      <div className="mt-6">
+        <Tabs
+          prefix={`evidence-${evidence.id}`}
+          label="Evidence records"
+          active={tab}
+          onChange={setTab}
+          className="flex border-b border-zinc-200 dark:border-zinc-800"
+          tabs={[
+            { id: "custody" as const, label: "Chain of Custody (FR-4)" },
+            ...(canReadNotes ? [{ id: "notes" as const, label: "Sealed Notes (FR-5)" }] : []),
+          ]}
+          tabClassName={(selected) =>
+            `border-b-2 px-4 py-2 text-xs font-semibold transition-colors ${
+              selected
+                ? "border-emerald-600 text-emerald-700 dark:border-emerald-400 dark:text-emerald-400"
+                : "border-transparent text-zinc-600 hover:text-zinc-800 dark:text-zinc-400 dark:hover:text-zinc-200"
+            }`
+          }
+        />
+
+        <TabPanel prefix={`evidence-${evidence.id}`} id={tab} className="pt-4">
           {tab === "custody" && (
             <CustodyPanel
               caseId={caseId}
@@ -195,9 +261,8 @@ export function EvidenceDetail({
               csrfToken={csrfToken}
             />
           )}
-        </div>
+        </TabPanel>
       </div>
-    </div>
+    </section>
   );
 }
-

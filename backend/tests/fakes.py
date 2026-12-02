@@ -18,11 +18,13 @@ from app.repositories.base import (
     CustodyRecord,
     DuplicateRecord,
     EvidenceRecord,
+    NewVerification,
     PolicyConfigRecord,
     RepositoryUnavailable,
     SealedNoteRecord,
     SessionRecord,
     UserRecord,
+    VerificationRecord,
 )
 from security_engine.audit_chain import compute_entry_hash
 from security_engine.custody import compute_custody_event_hash
@@ -43,6 +45,7 @@ class InMemoryRepository:
         self.notes: dict[UUID, list[SealedNoteRecord]] = {}
         self.audit: list[dict[str, Any]] = []
         self.policy_versions: list[PolicyConfigRecord] = []
+        self.verifications: list[VerificationRecord] = []
         self.available = True
 
     def _check_available(self) -> None:
@@ -244,6 +247,33 @@ class InMemoryRepository:
         self.evidence[evidence_id] = replace(
             ev, status="rejected", rejection_rule=rule, rejection_reason=reason
         )
+
+    # Verification history
+    def record_verification(self, result: NewVerification) -> VerificationRecord:
+        self._check_available()
+        user = self.get_user_by_id(result.verified_by)
+        record = VerificationRecord(
+            id=uuid4(),
+            verified_by_username=user.username if user else "unknown",
+            verified_at=datetime.now(UTC),
+            **asdict(result),
+        )
+        self.verifications.append(record)
+        return record
+
+    def list_verifications(self, evidence_id: UUID, limit: int = 50) -> list[VerificationRecord]:
+        self._check_available()
+        rows = [v for v in self.verifications if v.evidence_id == evidence_id]
+        return list(reversed(rows))[:limit]
+
+    def latest_verifications_for_case(self, case_id: UUID) -> dict[UUID, VerificationRecord]:
+        self._check_available()
+        latest: dict[UUID, VerificationRecord] = {}
+        for v in self.verifications:
+            ev = self.evidence.get(v.evidence_id)
+            if ev is not None and ev.case_id == case_id:
+                latest[v.evidence_id] = v
+        return latest
 
     # Custody
     def append_custody_event(

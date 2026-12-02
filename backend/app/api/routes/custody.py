@@ -108,7 +108,7 @@ def transfer_custody(
     evidence_id: UUID,
     body: CustodyTransferRequest,
     request: Request,
-    principal: Annotated[Principal, Depends(require_case_permission(P.CUSTODY_TRANSFER))],
+    principal: Annotated[Principal, Depends(require_case_permission(P.CUSTODY_TRANSFER, rate_limit="custody.transfer"))],
     repository: RepositoryDep,
 ) -> CustodyEventOut:
     evidence = repository.get_evidence(evidence_id)

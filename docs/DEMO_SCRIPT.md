@@ -34,7 +34,9 @@ Follows the proposal's illustrative example: a normal sample, an adverse sample,
   cd backend/evidence_storage && ls -t | head -3
   printf 'X' | dd of=<folder>/0.chunk bs=1 seek=40 conv=notrunc
   ```
-  Back in Alice's window, click **Verify** on the pcap from step 2. The result is red: `evidence.chunk_altered: Chunk 0 no longer matches its SHA-256 recorded at intake`, with the calculated and recorded hashes side by side. Point out that it names the chunk, not just "unsafe".
+  Back in Alice's window, click **Verify** on the pcap from step 2. The result is red: `evidence.chunk_altered: Chunk 0 no longer matches its SHA-256 recorded at intake`, with the calculated and recorded hashes side by side. Point out that it names the chunk, not just "unsafe". The badge now reads **✕ Critical** and the recommended action says to treat the copy as compromised and re-acquire it.
+- **Compare in the history.** Scroll to **Verification history** under the pcap. Both runs are there, newest first. The comparison of the two newest is shown already: Result PASS → FAIL, Severity No issues → Critical, the calculated SHA-256 and `chunks.intact` marked **Changed**. Tick two other runs to compare those instead.
+- **Dashboard.** Set the severity filter to **Needs attention**: only the tampered pcap and the rejected `report.pdf` remain, worst first.
 
 ## 4. Custody and notes (2 min)
 
@@ -64,7 +66,7 @@ Follows the proposal's illustrative example: a normal sample, an adverse sample,
 
 ## 8. Evidence of testing (30 s)
 
-Show `docs/evaluation/RESULTS.md`: 9 of 9 cases passing, 9/9 adverse samples detected, 0/40 false positives, verification latency. Mention the 289 automated tests and the restart-recovery case.
+Show `docs/evaluation/RESULTS.md`: 11 of 11 cases passing, 9/9 adverse samples detected, 0/40 false positives, verification latency, the history check (T-history) and the rate-limit check (T-rate: 30 exports, then 429). Mention the 328 automated tests and the restart-recovery case.
 
 ## If something goes wrong
 

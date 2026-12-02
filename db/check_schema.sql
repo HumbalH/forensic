@@ -96,6 +96,23 @@ select pg_temp.must_fail($q$
 $q$, '23505');
 select pg_temp.must_fail($q$delete from evidence$q$, '42501');
 
+-- Verification history is append-only, and only known severities are stored.
+insert into verification_results (evidence_id, verified_by, ok, rule, reason, severity, confidence,
+                                  recommended_action, recorded_sha256, calculated_sha256, checks,
+                                  chunks_checked, duration_ms, engine_version)
+values ('00000000-0000-0000-0000-0000000000e1', '00000000-0000-0000-0000-000000000001', true,
+        'evidence.hash_intact', 'ok', 'none', 'certain', 'none', repeat('f', 64), repeat('f', 64),
+        '[]', 1, 1.5, '1.0.0');
+select pg_temp.must_fail($q$update verification_results set ok = false$q$, '42501');
+select pg_temp.must_fail($q$delete from verification_results$q$, '42501');
+select pg_temp.must_fail($q$
+    insert into verification_results (evidence_id, verified_by, ok, rule, reason, severity, confidence,
+                                      recommended_action, recorded_sha256, calculated_sha256, checks,
+                                      chunks_checked, duration_ms, engine_version)
+    values ('00000000-0000-0000-0000-0000000000e1', '00000000-0000-0000-0000-000000000001', true,
+            'x.y', 'x', 'catastrophic', 'certain', 'x', repeat('f', 64), '', '[]', 0, 0, '1')
+$q$, '23514');
+
 reset role;
 
 -- The owner has every grant, so this is where the triggers themselves get tested.
@@ -105,6 +122,7 @@ select pg_temp.must_fail($q$truncate audit_log$q$, '23001');
 select pg_temp.must_fail($q$delete from custody_events$q$, '23001');
 select pg_temp.must_fail($q$truncate evidence cascade$q$, '23001');
 select pg_temp.must_fail($q$update policy_config set reason = 'edited'$q$, '23001');
+select pg_temp.must_fail($q$delete from verification_results$q$, '23001');
 
 rollback;
 

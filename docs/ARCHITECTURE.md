@@ -10,7 +10,7 @@ The proposal asks for five layers. Each maps to one folder, and the dependency d
 | --- | --- | --- |
 | 1. Browser interface | `frontend/src` | Forms, client-side pre-checks for convenience only, display of results with their rule names |
 | 2. API / service | `backend/app/api`, `backend/app/services`, `backend/app/core` | Sessions, CSRF, role checks, request validation, error contract, audit writes, PDF/HTML rendering |
-| 3. Security engine | `backend/security_engine` | Hashing, manifests, chunk verification, custody and audit hash chains, role policy, upload policy, transfer rules, redaction, rate limiting, password hashing |
+| 3. Security engine | `backend/security_engine` | Hashing, manifests, chunk verification, custody and audit hash chains, role policy, upload policy, transfer rules, redaction, rate limiting, severity assessment, password hashing |
 | 4. Repository | `backend/app/repositories`, `db/schema.sql` | All SQL, append-only tables, locks that serialise chain writes |
 | 5. Test fixtures | `sample_data/`, `backend/tests`, `scripts/run_evaluations.py` | Safe sample files, in-memory repository, evaluation runner |
 
@@ -75,7 +75,7 @@ The proposal's seven stages map to these calls. Each stage only accepts output f
 4. **Custody transfer (FR-4).** `POST .../custody` runs `validate_transfer()` (sealed, requester is the holder, recipient is an active analyst on the case, not a self-transfer) and appends a hash-linked event under a row lock.
 5. **Sealed notes (FR-5).** `POST .../notes` appends a note whose seal hash covers its content hash and the previous note's seal.
 6. **Access audit (FR-6).** Every step above writes a hash-chained audit entry. `GET /audit/verify` re-walks the chain; `GET /audit/export` downloads it.
-7. **Verification and report (FR-7).** `POST .../verify` and `GET /cases/{id}/report?format=json|html|pdf` re-hash storage, re-walk both chains, and give a verdict with the specific failing rule.
+7. **Verification and report (FR-7).** `POST .../verify` and `GET /cases/{id}/report?format=json|html|pdf` re-hash storage, re-walk both chains, and give a verdict with the specific failing rule. Each verify is saved in `verification_results`, so `GET …/verifications` can list every run and the dashboard can compare two of them.
 
 ## Data model
 
@@ -92,6 +92,7 @@ Defined in `db/schema.sql`. Tables in the `forensicvault` schema, so Supabase's 
 | `custody_events` | append-only | Hash-chained events per item; unique `(evidence_id, sequence_no)` |
 | `sealed_notes` | append-only | Hash-chained notes per item |
 | `policy_config` | append-only | Numbered versions of the intake policy, who changed it and why |
+| `verification_results` | append-only | One row per verify run: outcome, decisive rule, severity, confidence, recommended action, both hashes, every check, who ran it and when |
 | `audit_log` | append-only | Hash-chained log of every security-relevant action |
 
 ## Result schema
@@ -119,9 +120,31 @@ A verification adds the evidence that led to it:
     { "ok": true, "rule": "manifest.intact", "reason": "…" }
   ],
   "engine_version": "1.0.0",
-  "duration_ms": 7.9
+  "duration_ms": 7.9,
+  "id": "5d0e…",
+  "verified_at": "2026-11-29T10:12:04.551Z",
+  "verified_by_username": "analyst1",
+  "severity": "critical",
+  "confidence": "certain",
+  "recommended_action": "Treat this stored copy as compromised: do not use it or export it as evidence. Isolate the storage, re-acquire the item from its original source, and review the audit log for who had access."
 }
 ```
+
+### Severity, confidence and recommended action
+
+`security_engine/assessment.py` maps every rule name to one fixed assessment, so the same result always gets the same severity and advice, and a reviewer can look the rule up to see why. Rules the table doesn't know get `medium` severity, `low` confidence and advice to read the reason and the audit log.
+
+| Severity | Used for |
+| --- | --- |
+| `critical` | Stored bytes no longer match the seal: `evidence.hash_mismatch`, `evidence.chunk_altered`, `evidence.chunk_resized`, `evidence.chunk_missing`, `chunks.*` failures |
+| `high` | A sealed record or chain was edited: `manifest.*`, `custody.chain_broken`, `custody.event_altered`, `note.*` failures |
+| `medium` | Content doesn't match its declared type: `file.signature_mismatch`, `file.type_mismatch`, `file.binary_as_text` |
+| `low` | Refused by policy or a malformed upload: `file.type_not_allowed`, `file.too_large`, `file.empty`, `file.name_*`, `upload.*`, `evidence.size_mismatch` |
+| `none` | Passed, or not verified yet |
+
+Confidence is `certain` for hash comparisons and policy rules, `high` for content checks such as magic bytes (a crafted file could get past them) and `low` for unknown rules.
+
+Each evidence item in `GET /cases/{id}/evidence` carries its current `assessment` (from the latest verification for sealed items, the rejection rule for rejected ones) and a `last_verification` summary. Reports add `severity` and `recommended_action` to every finding.
 
 Rule names in use:
 
@@ -130,7 +153,7 @@ Rule names in use:
 | Intake | `file.name_length`, `file.name_path`, `file.name_characters`, `file.type_not_allowed`, `file.type_mismatch`, `file.empty`, `file.too_large`, `file.signature_mismatch`, `file.binary_as_text`, `upload.chunk_too_large`, `upload.chunk_count_mismatch`, `evidence.chunk_immutable`, `evidence.size_mismatch` |
 | Verification | `evidence.hash_intact`, `evidence.hash_mismatch`, `chunks.intact`, `evidence.chunk_altered`, `evidence.chunk_resized`, `evidence.chunk_missing`, `chunks.count_changed`, `manifest.intact`, `manifest.tampered`, `manifest.missing`, `manifest.hash_disagrees` |
 | Custody | `custody.transfer_allowed`, `custody.not_sealed`, `custody.not_custodian`, `custody.self_transfer`, `custody.recipient_unavailable`, `custody.recipient_not_custodian`, `custody.concurrent_change`, `custody.chain_intact`, `custody.chain_broken`, `custody.event_altered` |
-| Access | `policy.allow.role_grant`, `policy.deny.role_lacks_permission`, `policy.deny.no_role`, `policy.deny.unknown_role`, `auth.csrf_token_invalid`, `auth.bad_password`, `auth.unknown_user`, `auth.rate_limited` |
+| Access | `policy.allow.role_grant`, `policy.deny.role_lacks_permission`, `policy.deny.no_role`, `policy.deny.unknown_role`, `auth.csrf_token_invalid`, `auth.bad_password`, `auth.unknown_user`, `auth.rate_limited`, `rate_limit.exceeded` |
 | Configuration | `config.valid`, `config.size_out_of_range`, `config.no_types`, `config.unknown_type`, `config.duplicate_type` |
 
 ## Audit-event format
@@ -168,6 +191,7 @@ All under `/api/v1`. Everything except `/health*` and `POST /auth/login` needs a
 | `GET, POST /cases/{id}/evidence` | `evidence:read` / `evidence:upload` |
 | `PUT /cases/{id}/evidence/{eid}/chunks/{n}`, `POST …/finalize` | `evidence:upload` |
 | `POST …/verify` | `evidence:verify` |
+| `GET …/verifications?limit=50` (newest first, 1–200) | `evidence:read` |
 | `GET, POST …/custody` | `custody:read` / `custody:transfer` |
 | `GET, POST …/notes` | `note:read` / `note:seal` |
 | `GET /cases/{id}/report?format=json\|html\|pdf` | `report:export` |
@@ -176,6 +200,21 @@ All under `/api/v1`. Everything except `/health*` and `POST /auth/login` needs a
 | `GET /audit/events`, `GET /audit/verify`, `GET /audit/export` | `audit:read` |
 
 Error codes are listed in the [README](../README.md#errors).
+
+## Rate limits on sensitive actions
+
+Besides the login limiter, `ActionRateLimiter` in `security_engine/rate_limit.py` gives each user a sliding one-minute budget per sensitive action. The check runs after the role check, so a denied request gets 403 and doesn't use up the budget.
+
+| Action | Per user per minute |
+| --- | --- |
+| `evidence.chunk` | 1200 |
+| `evidence.verify` | 120 |
+| `evidence.intake`, `evidence.finalize`, `case.member_add` | 60 |
+| `custody.transfer`, `note.seal`, `report.export`, `case.create` | 30 |
+| `audit.verify`, `user.create`, `config.change` | 20 |
+| `audit.export` | 10 |
+
+Over the limit, the API answers `429 RATE_LIMITED` with `Retry-After`. The first refusal of a burst is audited as `rate_limit.exceeded` (details: `limited_action`, `limit`, `window_seconds`, `route`); later refusals in the same burst aren't, so a script can't flood the audit chain. Limits can be changed with `ACTION_RATE_LIMITS` (JSON, only known actions, each at least 1) or turned off with `ACTION_RATE_LIMITS_ENABLED=false`.
 
 ## Concurrency
 

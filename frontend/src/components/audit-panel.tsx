@@ -126,7 +126,7 @@ export function AuditPanel() {
               spellCheck={false}
               value={actionInput}
               onChange={(event) => setActionInput(event.target.value)}
-              className="w-48 rounded-md border border-zinc-300 bg-white px-3 py-1.5 font-mono text-xs outline-none focus-visible:border-zinc-900 dark:border-zinc-700 dark:bg-zinc-900 dark:focus-visible:border-zinc-200"
+              className="w-48 rounded-md border border-zinc-300 bg-white px-3 py-1.5 font-mono text-xs focus-visible:border-zinc-900 dark:border-zinc-700 dark:bg-zinc-900 dark:focus-visible:border-zinc-200"
             />
             <button type="submit" className={BUTTON_CLASS}>
               Apply

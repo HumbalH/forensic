@@ -12,6 +12,12 @@ from security_engine.policy import Permission
 router = APIRouter(prefix="/audit", tags=["audit"])
 
 AuditReader = Annotated[Principal, Depends(require_permission(Permission.AUDIT_READ))]
+AuditVerifier = Annotated[
+    Principal, Depends(require_permission(Permission.AUDIT_READ, rate_limit="audit.verify"))
+]
+AuditExporter = Annotated[
+    Principal, Depends(require_permission(Permission.AUDIT_READ, rate_limit="audit.export"))
+]
 
 
 class AuditEntryOut(BaseModel):
@@ -63,7 +69,7 @@ def list_events(
 
 @router.get("/verify")
 def verify_audit_chain(
-    principal: AuditReader, request: Request, repository: RepositoryDep
+    principal: AuditVerifier, request: Request, repository: RepositoryDep
 ) -> ChainVerificationOut:
     """Re-hash the whole log and report the first entry that does not check out."""
     result, checked = verify_chain(repository.iter_audit_chain())
@@ -93,7 +99,7 @@ class AuditExportOut(BaseModel):
 
 @router.get("/export")
 def export_audit(
-    principal: AuditReader, request: Request, repository: RepositoryDep
+    principal: AuditExporter, request: Request, repository: RepositoryDep
 ) -> Response:
     """The whole log with its verification result, as a downloadable JSON file.
 

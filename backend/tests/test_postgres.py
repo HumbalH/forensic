@@ -28,6 +28,7 @@ from app.repositories.base import (
     AuditEvent,
     ConcurrentModification,
     DuplicateRecord,
+    NewVerification,
     RepositoryUnavailable,
 )
 from app.repositories.postgres import PostgresRepository
@@ -222,6 +223,8 @@ def test_concurrent_writers_keep_the_chain_intact(repo):
         "delete from forensicvault.audit_log",
         "truncate forensicvault.audit_log",
         "delete from forensicvault.evidence",
+        "update forensicvault.verification_results set ok = true",
+        "delete from forensicvault.verification_results",
         "alter table forensicvault.audit_log disable trigger all",
         "drop table forensicvault.audit_log",
     ],
@@ -426,3 +429,46 @@ def test_policy_versions_append_and_reject_stale_writers(repo):
         repo.append_policy_config(8192, (".log",), "stale", admin.id, start)
     assert repo.get_policy_config().version == start + 1
     assert repo.list_policy_config()[0].version == start + 1
+
+
+def _verification(evidence, user, ok, rule, severity):
+    return NewVerification(
+        evidence_id=evidence.id,
+        verified_by=user.id,
+        ok=ok,
+        rule=rule,
+        reason="test",
+        severity=severity,
+        confidence="certain",
+        recommended_action="test action",
+        recorded_sha256="b" * 64,
+        calculated_sha256="b" * 64 if ok else "",
+        checks=[{"ok": ok, "rule": rule, "reason": "test"}],
+        chunks_checked=1,
+        duration_ms=1.25,
+        engine_version="test",
+    )
+
+
+def test_verification_history_is_kept_in_order(repo):
+    evidence, holder, other = _sealable_evidence(repo)
+    first = repo.record_verification(_verification(evidence, holder, True, "evidence.hash_intact", "none"))
+    second = repo.record_verification(
+        _verification(evidence, other, False, "evidence.chunk_missing", "critical")
+    )
+
+    history = repo.list_verifications(evidence.id)
+    assert [v.id for v in history] == [second.id, first.id]
+    assert history[0].verified_by_username == other.username
+    assert history[0].checks == [{"ok": False, "rule": "evidence.chunk_missing", "reason": "test"}]
+    assert history[1].calculated_sha256 == "b" * 64
+    assert repo.list_verifications(evidence.id, limit=1) == [second]
+
+    latest = repo.latest_verifications_for_case(evidence.case_id)
+    assert latest == {evidence.id: second}
+
+
+def test_verification_history_rejects_unknown_severity(repo):
+    evidence, holder, _ = _sealable_evidence(repo)
+    with pytest.raises(psycopg.errors.CheckViolation):
+        repo.record_verification(_verification(evidence, holder, True, "x.y", "catastrophic"))
